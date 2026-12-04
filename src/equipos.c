@@ -15,8 +15,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Solicita y valida el identificador y el nombre del equipo.
- * Entrada: identificador y nombre escritos en la terminal.
+/* Solicita y valida el identificador, el nombre y la categoria del equipo.
+ * Entrada: identificador, nombre y opcion de categoria escritos en la terminal.
  * Retorno: ninguno; vuelve al menu al terminar.
  */
 void registrar_equipo(void)
@@ -26,6 +26,14 @@ void registrar_equipo(void)
     char *fin;
     long numero;
     int tiene_texto = 0;
+        long opcion_categoria;
+    const char categorias[5][20] = {
+        "CONSOLA",
+        "MICROFONO",
+        "DI",
+        "INSTRUMENTO",
+        "OTRO"
+    };
 
     printf("Identificador del equipo (entero positivo): ");
     fflush(stdout);
@@ -106,5 +114,46 @@ void registrar_equipo(void)
 
     /* Copia el nombre despues de comprobar que cabe y que es valido. */
     strcpy(equipo.nombre, entrada);
-    printf("Datos capturados: id=%d; nombre=%s\n", equipo.id, equipo.nombre);
+        puts("\nCATEGORIA DEL EQUIPO");
+    for (int i = 0; i < 5; i++) {
+        printf("%d. %s\n", i + 1, categorias[i]);
+    }
+    printf("Elige una categoria (1-5): ");
+    fflush(stdout);
+
+    if (fgets(entrada, sizeof entrada, stdin) == NULL) {
+        puts("\nNo se recibio una categoria.");
+        return;
+    }
+
+    /* Descarta una linea demasiado larga antes de volver al menu. */
+    if (strchr(entrada, '\n') == NULL && !feof(stdin)) {
+        int caracter;
+        while ((caracter = getchar()) != '\n' && caracter != EOF) {
+        }
+        puts("Categoria no valida.");
+        return;
+    }
+
+    errno = 0;
+    opcion_categoria = strtol(entrada, &fin, 10);
+
+    if (fin == entrada || errno == ERANGE ||
+        opcion_categoria < 1 || opcion_categoria > 5) {
+        puts("Categoria no valida.");
+        return;
+    }
+
+    while (isspace((unsigned char)*fin)) {
+        fin++;
+    }
+
+    if (*fin != '\0') {
+        puts("Categoria no valida.");
+        return;
+    }
+
+    strcpy(equipo.categoria, categorias[opcion_categoria - 1]);
+    printf("Datos capturados: id=%d; nombre=%s; categoria=%s\n",
+           equipo.id, equipo.nombre, equipo.categoria);
 }
