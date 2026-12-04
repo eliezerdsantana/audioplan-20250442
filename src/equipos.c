@@ -15,16 +15,17 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Solicita y valida el identificador del equipo.
- * Entrada: una linea escrita en la terminal.
+/* Solicita y valida el identificador y el nombre del equipo.
+ * Entrada: identificador y nombre escritos en la terminal.
  * Retorno: ninguno; vuelve al menu al terminar.
  */
 void registrar_equipo(void)
 {
-    Equipo equipo = {0};
-    char entrada[64];
+       Equipo equipo = {0};
+    char entrada[82];
     char *fin;
     long numero;
+    int tiene_texto = 0;
 
     printf("Identificador del equipo (entero positivo): ");
     fflush(stdout);
@@ -63,4 +64,47 @@ void registrar_equipo(void)
 
     equipo.id = (int)numero;
     printf("Identificador aceptado: %d\n", equipo.id);
+        printf("Nombre del equipo (maximo 80 bytes): ");
+    fflush(stdout);
+
+    if (fgets(entrada, sizeof entrada, stdin) == NULL) {
+        puts("\nNo se recibio un nombre.");
+        return;
+    }
+
+    /* Rechaza y descarta una linea que no cabe completa. */
+    if (strchr(entrada, '\n') == NULL && !feof(stdin)) {
+        int caracter;
+        while ((caracter = getchar()) != '\n' && caracter != EOF) {
+        }
+        puts("Nombre no valido: maximo 80 bytes.");
+        return;
+    }
+
+    entrada[strcspn(entrada, "\n")] = '\0';
+
+    if (strlen(entrada) > 80) {
+        puts("Nombre no valido: maximo 80 bytes.");
+        return;
+    }
+
+    for (size_t i = 0; entrada[i] != '\0'; i++) {
+        unsigned char caracter = (unsigned char)entrada[i];
+        if (iscntrl(caracter)) {
+            puts("Nombre no valido: contiene caracteres de control.");
+            return;
+        }
+        if (!isspace(caracter)) {
+            tiene_texto = 1;
+        }
+    }
+
+    if (!tiene_texto) {
+        puts("Nombre no valido: no puede estar vacio ni contener solo espacios.");
+        return;
+    }
+
+    /* Copia el nombre despues de comprobar que cabe y que es valido. */
+    strcpy(equipo.nombre, entrada);
+    printf("Datos capturados: id=%d; nombre=%s\n", equipo.id, equipo.nombre);
 }
