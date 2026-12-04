@@ -8,6 +8,7 @@
 
 #include <ctype.h>
 #include <stdio.h>
+#include "equipos.h"
 
 /* Muestra el menu de equipos y valida la opcion elegida.
  * No recibe argumentos. Devuelve 0 al terminar.
@@ -49,7 +50,7 @@ int main(void)
 
         switch (opcion) {
         case 1:
-            puts("Seleccionaste registrar un equipo.");
+            registrar_equipo();
             break;
         case 2:
             puts("Seleccionaste consultar los equipos.");
