@@ -56,7 +56,7 @@ int main(void)
 
         switch (opcion) {
         case 1:
-            registrar_equipo();
+            registrar_equipo(db);
             break;
         case 2:
             puts("Seleccionaste consultar los equipos.");

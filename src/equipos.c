@@ -7,6 +7,7 @@
  */
 
 #include "equipos.h"
+#include "datos.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -59,11 +60,11 @@ static int leer_entero(const char *pregunta, long minimo, long maximo, long *val
     return 1;
 }
 
-/* Solicita y valida identificador, nombre, categoria, entradas y estado.
- * Entrada: datos por terminal; las entradas se piden solo para consolas.
+/* Solicita, valida y guarda identificador, nombre, categoria, entradas y estado.
+ * Entrada: conexion abierta y datos por terminal; entradas solo para consolas.
  * Retorno: ninguno; vuelve al menu al terminar.
  */
-void registrar_equipo(void)
+void registrar_equipo(sqlite3 *db)
 {
     Equipo equipo = {0};
     char entrada[82];
@@ -162,6 +163,7 @@ void registrar_equipo(void)
     }
 
     strcpy(equipo.categoria, categorias[opcion_categoria - 1]);
+
     /* Solo una consola declara su capacidad de entradas. */
     if (strcmp(equipo.categoria, "CONSOLA") == 0) {
         resultado = leer_entero("Cantidad de entradas de la consola (1-64): ",
@@ -200,6 +202,12 @@ void registrar_equipo(void)
     }
 
     strcpy(equipo.estado, estados[opcion_estado - 1]);
-    printf("Datos capturados: id=%d; nombre=%s; categoria=%s; entradas=%d; estado=%s\n",
+    equipo.activo = 1;
+
+    if (!datos_guardar_equipo(db, &equipo)) {
+        return;
+    }
+
+    printf("Equipo registrado: id=%d; nombre=%s; categoria=%s; entradas=%d; estado=%s\n",
            equipo.id, equipo.nombre, equipo.categoria, equipo.canales, equipo.estado);
 }

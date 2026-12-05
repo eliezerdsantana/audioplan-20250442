@@ -1,6 +1,10 @@
 #ifndef EQUIPOS_H
 #define EQUIPOS_H
 
+#include <sqlite3.h>
+
+#define MAX_EQUIPOS 100
+
 /* Agrupa los datos de un equipo del catalogo. */
 typedef struct {
     int id;
@@ -11,7 +15,9 @@ typedef struct {
     int activo;
 } Equipo;
 
-/* Inicia la captura de un equipo. No recibe argumentos ni devuelve un valor. */
-void registrar_equipo(void);
+/* Solicita los datos y guarda el equipo en la conexion recibida.
+ * Retorno: ninguno; vuelve al menu al terminar.
+ */
+void registrar_equipo(sqlite3 *db);
 
 #endif
