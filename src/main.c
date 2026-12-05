@@ -11,47 +11,58 @@
 #include "datos.h"
 #include "equipos.h"
 
-/* Prepara la base, ejecuta el menu y cierra la conexion.
- * No recibe argumentos. Devuelve 0 al terminar correctamente o 1 si falla la base.
- */
-int main(void)
-{
-    sqlite3 *db = NULL;
-    int opcion = -1;
+#define FIN_ENTRADA (-1)
+#define OPCION_INVALIDA (-2)
 
-    if (!datos_abrir(&db)) {
-        return 1;
+/* Lee una opcion de un digito y consume el resto de la linea.
+ * No recibe argumentos.
+ * Retorno: digito leido, FIN_ENTRADA u OPCION_INVALIDA.
+ */
+static int leer_opcion(void)
+{
+    int opcion;
+    int resultado;
+    int caracter;
+    int texto_extra = 0;
+
+    printf("Elige una opcion: ");
+    fflush(stdout);
+
+    resultado = scanf("%1d", &opcion);
+    if (resultado == EOF) {
+        return FIN_ENTRADA;
     }
 
-    do {
-        int resultado;
-        int caracter;
-        int texto_extra = 0;
+    /* Rechaza entradas como 12 o 1abc antes de atender la opcion. */
+    while ((caracter = getchar()) != '\n' && caracter != EOF) {
+        if (!isspace((unsigned char)caracter)) {
+            texto_extra = 1;
+        }
+    }
 
-        puts("\nAUDIOPLAN - CATALOGO DE EQUIPOS");
+    if (resultado != 1 || texto_extra) {
+        return OPCION_INVALIDA;
+    }
+    return opcion;
+}
+
+/* Ejecuta el submenu de equipos con la conexion recibida.
+ * Retorno: 1 al elegir Volver; 0 si termina la entrada de datos.
+ */
+static int menu_equipos(sqlite3 *db)
+{
+    int opcion;
+
+    do {
+        puts("\nEQUIPOS");
         puts("1. Registrar equipo");
         puts("2. Consultar equipos");
-        puts("0. Salir");
-        printf("Elige una opcion: ");
-        fflush(stdout);
+        puts("0. Volver al menu principal");
 
-        resultado = scanf("%1d", &opcion);
-        if (resultado == EOF) {
+        opcion = leer_opcion();
+        if (opcion == FIN_ENTRADA) {
             puts("\nEntrada finalizada.");
-            break;
-        }
-
-        /* Revisa el resto de la linea para rechazar entradas como 12 o 1abc. */
-        while ((caracter = getchar()) != '\n' && caracter != EOF) {
-            if (!isspace((unsigned char)caracter)) {
-                texto_extra = 1;
-            }
-        }
-
-        if (resultado != 1 || texto_extra) {
-            puts("Opcion no valida.");
-            opcion = -1;
-            continue;
+            return 0;
         }
 
         switch (opcion) {
@@ -60,6 +71,90 @@ int main(void)
             break;
         case 2:
             consultar_equipos(db);
+            break;
+        case 0:
+            puts("Volviendo al menu principal.");
+            break;
+        default:
+            puts("Opcion no valida.");
+            break;
+        }
+    } while (opcion != 0);
+
+    return 1;
+}
+
+/* Presenta las opciones previstas para el modulo de presentaciones.
+ * No recibe argumentos. Las operaciones se conectaran en avances posteriores.
+ * Retorno: 1 al elegir Volver; 0 si termina la entrada de datos.
+ */
+static int menu_presentaciones(void)
+{
+    int opcion;
+
+    do {
+        puts("\nPRESENTACIONES - EN PREPARACION");
+        puts("1. Registrar presentacion");
+        puts("2. Consultar presentaciones");
+        puts("0. Volver al menu principal");
+
+        opcion = leer_opcion();
+        if (opcion == FIN_ENTRADA) {
+            puts("\nEntrada finalizada.");
+            return 0;
+        }
+
+        switch (opcion) {
+        case 1:
+        case 2:
+            puts("Esta opcion todavia no esta disponible.");
+            break;
+        case 0:
+            puts("Volviendo al menu principal.");
+            break;
+        default:
+            puts("Opcion no valida.");
+            break;
+        }
+    } while (opcion != 0);
+
+    return 1;
+}
+
+/* Prepara la base, ejecuta el menu principal y cierra la conexion.
+ * No recibe argumentos. Devuelve 0 al terminar correctamente o 1 si falla la base.
+ */
+int main(void)
+{
+    sqlite3 *db = NULL;
+    int opcion;
+
+    if (!datos_abrir(&db)) {
+        return 1;
+    }
+
+    do {
+        puts("\nAUDIOPLAN - MENU PRINCIPAL");
+        puts("1. Equipos");
+        puts("2. Presentaciones (en preparacion)");
+        puts("0. Salir");
+
+        opcion = leer_opcion();
+        if (opcion == FIN_ENTRADA) {
+            puts("\nEntrada finalizada.");
+            break;
+        }
+
+        switch (opcion) {
+        case 1:
+            if (!menu_equipos(db)) {
+                opcion = 0;
+            }
+            break;
+        case 2:
+            if (!menu_presentaciones()) {
+                opcion = 0;
+            }
             break;
         case 0:
             puts("Cerrando AudioPlan.");
