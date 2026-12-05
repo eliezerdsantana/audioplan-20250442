@@ -8,14 +8,20 @@
 
 #include <ctype.h>
 #include <stdio.h>
+#include "datos.h"
 #include "equipos.h"
 
-/* Muestra el menu de equipos y valida la opcion elegida.
- * No recibe argumentos. Devuelve 0 al terminar.
+/* Prepara la base, ejecuta el menu y cierra la conexion.
+ * No recibe argumentos. Devuelve 0 al terminar correctamente o 1 si falla la base.
  */
 int main(void)
 {
+    sqlite3 *db = NULL;
     int opcion = -1;
+
+    if (!datos_abrir(&db)) {
+        return 1;
+    }
 
     do {
         int resultado;
@@ -64,5 +70,8 @@ int main(void)
         }
     } while (opcion != 0);
 
+    if (!datos_cerrar(db)) {
+        return 1;
+    }
     return 0;
 }
