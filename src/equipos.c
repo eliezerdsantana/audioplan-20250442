@@ -15,20 +15,64 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Lee un entero decimal dentro del rango indicado.
+ * Entrada: pregunta, limites y direccion donde escribir el numero.
+ * Retorno: 1 si es valido, 0 si es invalido, -1 si no se recibio una linea.
+ */
+static int leer_entero(const char *pregunta, long minimo, long maximo, long *valor)
+{
+    char entrada[82];
+    char *fin;
+    long valor_leido;
+
+    printf("%s", pregunta);
+    fflush(stdout);
+
+    if (fgets(entrada, sizeof entrada, stdin) == NULL) {
+        return -1;
+    }
+
+    /* Descarta el resto de una linea demasiado larga. */
+    if (strchr(entrada, '\n') == NULL && !feof(stdin)) {
+        int caracter;
+        while ((caracter = getchar()) != '\n' && caracter != EOF) {
+        }
+        return 0;
+    }
+
+    errno = 0;
+    valor_leido = strtol(entrada, &fin, 10);
+
+    if (fin == entrada || errno == ERANGE || valor_leido < minimo || valor_leido > maximo) {
+        return 0;
+    }
+
+    while (isspace((unsigned char)*fin)) {
+        fin++;
+    }
+
+    if (*fin != '\0') {
+        return 0;
+    }
+
+    *valor = valor_leido;
+    return 1;
+}
+
 /* Solicita y valida identificador, nombre, categoria, entradas y estado.
  * Entrada: datos por terminal; las entradas se piden solo para consolas.
  * Retorno: ninguno; vuelve al menu al terminar.
  */
 void registrar_equipo(void)
 {
-       Equipo equipo = {0};
+    Equipo equipo = {0};
     char entrada[82];
-    char *fin;
     long numero;
+    int resultado;
     int tiene_texto = 0;
-        long opcion_categoria;
-        long cantidad_entradas;
-        const char categorias[5][20] = {
+    long opcion_categoria;
+    long cantidad_entradas;
+    const char categorias[5][20] = {
         "CONSOLA",
         "MICROFONO",
         "DI",
@@ -43,44 +87,22 @@ void registrar_equipo(void)
         "FUERA_SERVICIO"
     };
 
-    printf("Identificador del equipo (entero positivo): ");
-    fflush(stdout);
+    resultado = leer_entero("Identificador del equipo (entero positivo): ",
+                           1, INT_MAX, &numero);
 
-    if (fgets(entrada, sizeof entrada, stdin) == NULL) {
+    if (resultado == -1) {
         puts("\nNo se recibio un identificador.");
         return;
     }
 
-    /* Descarta una linea demasiado larga para no afectar la siguiente lectura. */
-    if (strchr(entrada, '\n') == NULL && !feof(stdin)) {
-        int caracter;
-        while ((caracter = getchar()) != '\n' && caracter != EOF) {
-        }
-        puts("Identificador no valido.");
-        return;
-    }
-
-    errno = 0;
-    numero = strtol(entrada, &fin, 10);
-
-    /* Exige un numero positivo que pueda guardarse en un int. */
-    if (fin == entrada || errno == ERANGE || numero <= 0 || numero > INT_MAX) {
-        puts("Identificador no valido.");
-        return;
-    }
-
-    while (isspace((unsigned char)*fin)) {
-        fin++;
-    }
-
-    if (*fin != '\0') {
+    if (resultado == 0) {
         puts("Identificador no valido.");
         return;
     }
 
     equipo.id = (int)numero;
     printf("Identificador aceptado: %d\n", equipo.id);
-        printf("Nombre del equipo (maximo 80 bytes): ");
+    printf("Nombre del equipo (maximo 80 bytes): ");
     fflush(stdout);
 
     if (fgets(entrada, sizeof entrada, stdin) == NULL) {
@@ -122,79 +144,35 @@ void registrar_equipo(void)
 
     /* Copia el nombre despues de comprobar que cabe y que es valido. */
     strcpy(equipo.nombre, entrada);
-        puts("\nCATEGORIA DEL EQUIPO");
+    puts("\nCATEGORIA DEL EQUIPO");
     for (int i = 0; i < 5; i++) {
         printf("%d. %s\n", i + 1, categorias[i]);
     }
-    printf("Elige una categoria (1-5): ");
-    fflush(stdout);
+    resultado = leer_entero("Elige una categoria (1-5): ",
+                           1, 5, &opcion_categoria);
 
-    if (fgets(entrada, sizeof entrada, stdin) == NULL) {
+    if (resultado == -1) {
         puts("\nNo se recibio una categoria.");
         return;
     }
 
-    /* Descarta una linea demasiado larga antes de volver al menu. */
-    if (strchr(entrada, '\n') == NULL && !feof(stdin)) {
-        int caracter;
-        while ((caracter = getchar()) != '\n' && caracter != EOF) {
-        }
-        puts("Categoria no valida.");
-        return;
-    }
-
-    errno = 0;
-    opcion_categoria = strtol(entrada, &fin, 10);
-
-    if (fin == entrada || errno == ERANGE ||
-        opcion_categoria < 1 || opcion_categoria > 5) {
-        puts("Categoria no valida.");
-        return;
-    }
-
-    while (isspace((unsigned char)*fin)) {
-        fin++;
-    }
-
-    if (*fin != '\0') {
+    if (resultado == 0) {
         puts("Categoria no valida.");
         return;
     }
 
     strcpy(equipo.categoria, categorias[opcion_categoria - 1]);
-        /* Solo una consola declara su capacidad de entradas. */
+    /* Solo una consola declara su capacidad de entradas. */
     if (strcmp(equipo.categoria, "CONSOLA") == 0) {
-        printf("Cantidad de entradas de la consola (1-64): ");
-        fflush(stdout);
+        resultado = leer_entero("Cantidad de entradas de la consola (1-64): ",
+                               1, 64, &cantidad_entradas);
 
-        if (fgets(entrada, sizeof entrada, stdin) == NULL) {
+        if (resultado == -1) {
             puts("\nNo se recibio una cantidad de entradas.");
             return;
         }
 
-        /* Descarta el resto de una linea que supera el espacio disponible. */
-        if (strchr(entrada, '\n') == NULL && !feof(stdin)) {
-            int caracter;
-            while ((caracter = getchar()) != '\n' && caracter != EOF) {
-            }
-            puts("Cantidad de entradas no valida.");
-            return;
-        }
-
-        errno = 0;
-        cantidad_entradas = strtol(entrada, &fin, 10);
-
-        if (fin == entrada || errno == ERANGE ||
-            cantidad_entradas < 1 || cantidad_entradas > 64) {
-            puts("Cantidad de entradas no valida.");
-            return;
-        }
-
-        while (isspace((unsigned char)*fin)) {
-            fin++;
-        }
-
-        if (*fin != '\0') {
+        if (resultado == 0) {
             puts("Cantidad de entradas no valida.");
             return;
         }
@@ -204,41 +182,19 @@ void registrar_equipo(void)
         equipo.canales = 0;
     }
 
-        puts("\nESTADO DEL EQUIPO");
+    puts("\nESTADO DEL EQUIPO");
     for (int i = 0; i < 3; i++) {
         printf("%d. %s\n", i + 1, estados[i]);
     }
-    printf("Elige un estado (1-3): ");
-    fflush(stdout);
+    resultado = leer_entero("Elige un estado (1-3): ",
+                           1, 3, &opcion_estado);
 
-    if (fgets(entrada, sizeof entrada, stdin) == NULL) {
+    if (resultado == -1) {
         puts("\nNo se recibio un estado.");
         return;
     }
 
-    /* Descarta una linea demasiado larga antes de volver al menu. */
-    if (strchr(entrada, '\n') == NULL && !feof(stdin)) {
-        int caracter;
-        while ((caracter = getchar()) != '\n' && caracter != EOF) {
-        }
-        puts("Estado no valido.");
-        return;
-    }
-
-    errno = 0;
-    opcion_estado = strtol(entrada, &fin, 10);
-
-    if (fin == entrada || errno == ERANGE ||
-        opcion_estado < 1 || opcion_estado > 3) {
-        puts("Estado no valido.");
-        return;
-    }
-
-    while (isspace((unsigned char)*fin)) {
-        fin++;
-    }
-
-    if (*fin != '\0') {
+    if (resultado == 0) {
         puts("Estado no valido.");
         return;
     }
