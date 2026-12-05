@@ -15,7 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Solicita y valida identificador, nombre, categoria y entradas.
+/* Solicita y valida identificador, nombre, categoria, entradas y estado.
  * Entrada: datos por terminal; las entradas se piden solo para consolas.
  * Retorno: ninguno; vuelve al menu al terminar.
  */
@@ -28,12 +28,19 @@ void registrar_equipo(void)
     int tiene_texto = 0;
         long opcion_categoria;
         long cantidad_entradas;
-    const char categorias[5][20] = {
+        const char categorias[5][20] = {
         "CONSOLA",
         "MICROFONO",
         "DI",
         "INSTRUMENTO",
         "OTRO"
+    };
+
+    long opcion_estado;
+    const char estados[3][20] = {
+        "OPERATIVO",
+        "REVISION",
+        "FUERA_SERVICIO"
     };
 
     printf("Identificador del equipo (entero positivo): ");
@@ -197,6 +204,46 @@ void registrar_equipo(void)
         equipo.canales = 0;
     }
 
-    printf("Datos capturados: id=%d; nombre=%s; categoria=%s; entradas=%d\n",
-           equipo.id, equipo.nombre, equipo.categoria, equipo.canales);
+        puts("\nESTADO DEL EQUIPO");
+    for (int i = 0; i < 3; i++) {
+        printf("%d. %s\n", i + 1, estados[i]);
+    }
+    printf("Elige un estado (1-3): ");
+    fflush(stdout);
+
+    if (fgets(entrada, sizeof entrada, stdin) == NULL) {
+        puts("\nNo se recibio un estado.");
+        return;
+    }
+
+    /* Descarta una linea demasiado larga antes de volver al menu. */
+    if (strchr(entrada, '\n') == NULL && !feof(stdin)) {
+        int caracter;
+        while ((caracter = getchar()) != '\n' && caracter != EOF) {
+        }
+        puts("Estado no valido.");
+        return;
+    }
+
+    errno = 0;
+    opcion_estado = strtol(entrada, &fin, 10);
+
+    if (fin == entrada || errno == ERANGE ||
+        opcion_estado < 1 || opcion_estado > 3) {
+        puts("Estado no valido.");
+        return;
+    }
+
+    while (isspace((unsigned char)*fin)) {
+        fin++;
+    }
+
+    if (*fin != '\0') {
+        puts("Estado no valido.");
+        return;
+    }
+
+    strcpy(equipo.estado, estados[opcion_estado - 1]);
+    printf("Datos capturados: id=%d; nombre=%s; categoria=%s; entradas=%d; estado=%s\n",
+           equipo.id, equipo.nombre, equipo.categoria, equipo.canales, equipo.estado);
 }
