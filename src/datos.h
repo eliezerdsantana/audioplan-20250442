@@ -11,8 +11,9 @@
 
 #include <sqlite3.h>
 #include "equipos.h"
+#include "eventos.h"
 
-/* Abre audioplan.db y prepara la tabla de equipos.
+/* Abre audioplan.db y prepara las tablas de equipos, eventos y reservas.
  * Entrada: direccion del puntero donde se guardara la conexion.
  * Retorno: 1 si la base esta lista; 0 si ocurre un error.
  */
@@ -31,6 +32,18 @@ int datos_guardar_equipo(sqlite3 *db, const Equipo *equipo);
  * Retorno: 1 si termino la consulta; 0 si fallo o no caben todas las fichas.
  */
 int datos_cargar_equipos(sqlite3 *db, Equipo equipos[], int capacidad, int *cantidad);
+
+/* Guarda una presentacion validada y reserva su consola en una transaccion.
+ * Entrada: conexion abierta y ficha de la presentacion.
+ * Retorno: 1 si se confirmo; 0 si se rechazo o fallo, conservando el estado anterior.
+ */
+int datos_guardar_evento(sqlite3 *db, const Evento *evento);
+
+/* Carga las presentaciones, ordenadas por fecha, inicio e identificador.
+ * Entrada: conexion, arreglo y capacidad. Salida: cantidad, que queda en 0 al fallar.
+ * Retorno: 1 si se leyeron todas; 0 si falla o no caben.
+ */
+int datos_cargar_eventos(sqlite3 *db, Evento eventos[], int capacidad, int *cantidad);
 
 /* Cierra la conexion recibida.
  * Retorno: 1 si se cerro correctamente; 0 si ocurre un error.

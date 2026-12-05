@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include "datos.h"
 #include "equipos.h"
+#include "eventos.h"
 
 #define FIN_ENTRADA (-1)
 #define OPCION_INVALIDA (-2)
@@ -43,6 +44,7 @@ static int leer_opcion(void)
     if (resultado != 1 || texto_extra) {
         return OPCION_INVALIDA;
     }
+
     return opcion;
 }
 
@@ -84,16 +86,15 @@ static int menu_equipos(sqlite3 *db)
     return 1;
 }
 
-/* Presenta las opciones previstas para el modulo de presentaciones.
- * No recibe argumentos. Las operaciones se conectaran en avances posteriores.
+/* Ejecuta el submenu de presentaciones con la conexion recibida.
  * Retorno: 1 al elegir Volver; 0 si termina la entrada de datos.
  */
-static int menu_presentaciones(void)
+static int menu_presentaciones(sqlite3 *db)
 {
     int opcion;
 
     do {
-        puts("\nPRESENTACIONES - EN PREPARACION");
+        puts("\nPRESENTACIONES");
         puts("1. Registrar presentacion");
         puts("2. Consultar presentaciones");
         puts("0. Volver al menu principal");
@@ -106,8 +107,10 @@ static int menu_presentaciones(void)
 
         switch (opcion) {
         case 1:
+            registrar_presentacion(db);
+            break;
         case 2:
-            puts("Esta opcion todavia no esta disponible.");
+            consultar_presentaciones(db);
             break;
         case 0:
             puts("Volviendo al menu principal.");
@@ -136,7 +139,7 @@ int main(void)
     do {
         puts("\nAUDIOPLAN - MENU PRINCIPAL");
         puts("1. Equipos");
-        puts("2. Presentaciones (en preparacion)");
+        puts("2. Presentaciones");
         puts("0. Salir");
 
         opcion = leer_opcion();
@@ -152,7 +155,7 @@ int main(void)
             }
             break;
         case 2:
-            if (!menu_presentaciones()) {
+            if (!menu_presentaciones(db)) {
                 opcion = 0;
             }
             break;
@@ -168,5 +171,6 @@ int main(void)
     if (!datos_cerrar(db)) {
         return 1;
     }
+
     return 0;
 }

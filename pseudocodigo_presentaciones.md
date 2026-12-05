@@ -11,13 +11,14 @@ Se implementará por avances, con revisión y pruebas antes de cada commit.
 - Hasta 20 presentaciones guardadas, con identificadores positivos, únicos y que quepan en un int.
 - Nombre de 1 a 80 bytes: sin caracteres de control ni contenido formado solo por espacios.
 - Fecha con formato AAAA-MM-DD, año entre 1 y 9999 y día válido para su mes.
-- Inicio y fin con formato HH:MM. Las horas van de 00:00 a 23:59.
+- Inicio y fin en formato de 12 horas: H:MM AM/PM o HH:MM AM/PM. Se acepta AM/PM en mayúsculas o minúsculas.
+- Internamente las horas se convierten a minutos desde la medianoche; las 12:00 AM equivalen a 0 y las 12:00 PM a 720.
 - Cada presentación pertenece a un mismo día: el fin debe ser posterior al inicio.
 - La consola debe existir, estar activa, ser CONSOLA y tener estado OPERATIVO.
 - La creación guardará la presentación y la reserva de su consola en una misma transacción.
 - Una reserva del mismo equipo y fecha se cruza con otra cuando:
   inicio_nuevo < fin_existente Y fin_nuevo > inicio_existente.
-- Un evento que termina a las 20:00 es compatible con otro que comienza a las 20:00.
+- Un evento que termina a las 08:00 PM es compatible con otro que comienza a las 08:00 PM.
 
 ## 2. Menú de presentaciones
 
@@ -127,12 +128,15 @@ FUNCIÓN FECHA_VALIDA(fecha)
 FIN FUNCIÓN
 
 FUNCIÓN HORA_VALIDA(texto, minutos)
-    EXIGIR 5 caracteres, dos puntos en la posición de HH:MM y dígitos en las demás
+    EXIGIR una hora de uno o dos dígitos, dos puntos, dos dígitos de minutos,
+           un espacio y AM o PM, sin distinguir mayúsculas y minúsculas
     SI el formato no coincide ENTONCES DEVOLVER 0
 
-    EXTRAER hora y minuto
-    SI hora no está entre 0 y 23 O minuto no está entre 0 y 59 ENTONCES DEVOLVER 0
+    EXTRAER hora, minuto y periodo
+    SI hora no está entre 1 y 12 O minuto no está entre 0 y 59 ENTONCES DEVOLVER 0
 
+    CAMBIAR hora por el resto de dividirla entre 12
+    SI periodo es PM ENTONCES SUMAR 12 a hora
     ESCRIBIR hora * 60 + minuto en minutos
     DEVOLVER 1
 FIN FUNCIÓN
@@ -151,6 +155,7 @@ PROCEDIMIENTO CONSULTAR_PRESENTACIONES
         MOSTRAR "Todavía no hay presentaciones registradas"
     SINO
         PARA CADA presentación
+            CONVERTIR los minutos de inicio y fin a horas del 1 al 12 con AM o PM
             MOSTRAR id, nombre, fecha, inicio, fin e identificador y nombre de la consola
         FIN PARA
         MOSTRAR la cantidad total
@@ -160,12 +165,13 @@ FIN PROCEDIMIENTO
 
 ## 6. Comprobaciones previstas
 
-- Registrar "Ensayo de la banda", ID 1, fecha 2026-12-07, de 18:00 a 20:00 y consola 70: debe guardarse si está disponible.
+- Registrar "Ensayo de la banda", ID 1, fecha 2026-12-07, de 06:00 PM a 08:00 PM y consola 70: debe guardarse si está disponible.
 - Repetir el ID 1: debe rechazarse y conservar la ficha anterior.
 - Aceptar 2028-02-29 y rechazar 2026-02-29 y 2026-04-31.
-- Rechazar horas como 25:00 o 18:60 y un fin igual o anterior al inicio.
-- Intentar reservar la consola 70 el mismo día de 19:00 a 21:00: debe rechazarse por cruce.
-- Reservarla de 20:00 a 21:00: debe aceptarse si no hay otra reserva incompatible.
+- Aceptar 6:00 PM y 06:00 pm; convertir correctamente las 12:00 AM y las 12:00 PM.
+- Rechazar horas como 00:00 AM, 13:00 PM, 06:60 PM o una hora sin AM/PM y un fin igual o anterior al inicio.
+- Intentar reservar la consola 70 el mismo día de 07:00 PM a 09:00 PM: debe rechazarse por cruce.
+- Reservarla de 08:00 PM a 09:00 PM: debe aceptarse si no hay otra reserva incompatible.
 - Rechazar consolas inexistentes, inactivas o no operativas y equipos de otra categoría.
 - Rechazar la presentación número 21.
 - Cerrar y abrir el programa: las presentaciones y reservas deben seguir disponibles.
