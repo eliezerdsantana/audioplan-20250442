@@ -15,8 +15,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Solicita y valida el identificador, el nombre y la categoria del equipo.
- * Entrada: identificador, nombre y opcion de categoria escritos en la terminal.
+/* Solicita y valida identificador, nombre, categoria y entradas.
+ * Entrada: datos por terminal; las entradas se piden solo para consolas.
  * Retorno: ninguno; vuelve al menu al terminar.
  */
 void registrar_equipo(void)
@@ -27,6 +27,7 @@ void registrar_equipo(void)
     long numero;
     int tiene_texto = 0;
         long opcion_categoria;
+        long cantidad_entradas;
     const char categorias[5][20] = {
         "CONSOLA",
         "MICROFONO",
@@ -154,6 +155,48 @@ void registrar_equipo(void)
     }
 
     strcpy(equipo.categoria, categorias[opcion_categoria - 1]);
-    printf("Datos capturados: id=%d; nombre=%s; categoria=%s\n",
-           equipo.id, equipo.nombre, equipo.categoria);
+        /* Solo una consola declara su capacidad de entradas. */
+    if (strcmp(equipo.categoria, "CONSOLA") == 0) {
+        printf("Cantidad de entradas de la consola (1-64): ");
+        fflush(stdout);
+
+        if (fgets(entrada, sizeof entrada, stdin) == NULL) {
+            puts("\nNo se recibio una cantidad de entradas.");
+            return;
+        }
+
+        /* Descarta el resto de una linea que supera el espacio disponible. */
+        if (strchr(entrada, '\n') == NULL && !feof(stdin)) {
+            int caracter;
+            while ((caracter = getchar()) != '\n' && caracter != EOF) {
+            }
+            puts("Cantidad de entradas no valida.");
+            return;
+        }
+
+        errno = 0;
+        cantidad_entradas = strtol(entrada, &fin, 10);
+
+        if (fin == entrada || errno == ERANGE ||
+            cantidad_entradas < 1 || cantidad_entradas > 64) {
+            puts("Cantidad de entradas no valida.");
+            return;
+        }
+
+        while (isspace((unsigned char)*fin)) {
+            fin++;
+        }
+
+        if (*fin != '\0') {
+            puts("Cantidad de entradas no valida.");
+            return;
+        }
+
+        equipo.canales = (int)cantidad_entradas;
+    } else {
+        equipo.canales = 0;
+    }
+
+    printf("Datos capturados: id=%d; nombre=%s; categoria=%s; entradas=%d\n",
+           equipo.id, equipo.nombre, equipo.categoria, equipo.canales);
 }
