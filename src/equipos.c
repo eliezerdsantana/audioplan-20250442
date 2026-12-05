@@ -211,3 +211,34 @@ void registrar_equipo(sqlite3 *db)
     printf("Equipo registrado: id=%d; nombre=%s; categoria=%s; entradas=%d; estado=%s\n",
            equipo.id, equipo.nombre, equipo.categoria, equipo.canales, equipo.estado);
 }
+
+/* Consulta y muestra las fichas, incluidas las que esten inactivas.
+ * Entrada: conexion abierta. Retorno: ninguno; vuelve al menu.
+ */
+void consultar_equipos(sqlite3 *db)
+{
+    Equipo equipos[MAX_EQUIPOS];
+    int cantidad = 0;
+
+    if (!datos_cargar_equipos(db, equipos, MAX_EQUIPOS, &cantidad)) {
+        return;
+    }
+
+    if (cantidad == 0) {
+        puts("Todavia no hay equipos registrados.");
+        return;
+    }
+
+    puts("\nEQUIPOS REGISTRADOS (ordenados por ID)");
+    for (int i = 0; i < cantidad; i++) {
+        const Equipo *equipo = &equipos[i];
+
+        printf("\nID: %d\nNombre: %s\nCategoria: %s\n"
+               "Entradas: %d\nEstado: %s\nActivo: %s\n",
+               equipo->id, equipo->nombre, equipo->categoria,
+               equipo->canales, equipo->estado,
+               equipo->activo ? "SI" : "NO");
+    }
+
+    printf("\nTotal de equipos: %d\n", cantidad);
+}

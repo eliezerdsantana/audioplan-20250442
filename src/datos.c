@@ -7,7 +7,9 @@
  */
 
 #include "datos.h"
+#include <limits.h>
 #include <stdio.h>
+#include <string.h>
 
 /* Abre el archivo de la base y crea la tabla si todavia no existe.
  * Entrada: direccion del puntero de conexion.
@@ -159,6 +161,95 @@ int datos_guardar_equipo(sqlite3 *db, const Equipo *equipo)
     if (sqlite3_exec(db, "COMMIT;", NULL, NULL, NULL) != SQLITE_OK) {
         return error_guardado(db, NULL, "confirmar el guardado");
     }
+    return 1;
+}
+
+/* Copia el texto de una columna despues de comprobar que cabe completo.
+ * Entrada: fila actual de la consulta, columna, destino y capacidad en bytes.
+ * Retorno: 1 si se copio; 0 si falta el texto, no cabe o contiene un cero interno.
+ */
+static int copiar_texto_consulta(sqlite3_stmt *sentencia, int columna,
+                                char *destino, size_t capacidad)
+{
+    const unsigned char *texto = sqlite3_column_text(sentencia, columna);
+    int longitud;
+
+    if (texto == NULL) {
+        return 0;
+    }
+    longitud = sqlite3_column_bytes(sentencia, columna);
+    if ((size_t)longitud >= capacidad ||
+        strlen((const char *)texto) != (size_t)longitud) {
+        return 0;
+    }
+
+    strcpy(destino, (const char *)texto);
+    return 1;
+}
+
+/* Lee todas las fichas en un arreglo sin modificar los registros de la base.
+ * Entrada: conexion abierta, arreglo, capacidad y direccion de la cantidad.
+ * Retorno: 1 si se completo; 0 si falla. No entrega una cantidad parcial.
+ */
+int datos_cargar_equipos(sqlite3 *db, Equipo equipos[], int capacidad, int *cantidad)
+{
+    const char *sql =
+        "SELECT id, nombre, categoria, canales, estado, activo "
+        "FROM equipos ORDER BY id;";
+    sqlite3_stmt *sentencia = NULL;
+    int leidos = 0;
+    int codigo;
+
+    *cantidad = 0;
+    if (capacidad <= 0) {
+        fputs("No se pudo consultar: la capacidad del arreglo debe ser positiva.\n", stderr);
+        return 0;
+    }
+
+    if (sqlite3_prepare_v2(db, sql, -1, &sentencia, NULL) != SQLITE_OK) {
+        fprintf(stderr, "No se pudo preparar la consulta de equipos: %s\n", sqlite3_errmsg(db));
+        sqlite3_finalize(sentencia);
+        return 0;
+    }
+
+    while ((codigo = sqlite3_step(sentencia)) == SQLITE_ROW) {
+        Equipo *equipo;
+        sqlite3_int64 identificador;
+
+        if (leidos >= capacidad) {
+            fprintf(stderr, "El catalogo supera la capacidad de %d equipos.\n", capacidad);
+            sqlite3_finalize(sentencia);
+            return 0;
+        }
+
+        equipo = &equipos[leidos];
+        identificador = sqlite3_column_int64(sentencia, 0);
+        if (identificador < 1 || identificador > INT_MAX ||
+            !copiar_texto_consulta(sentencia, 1, equipo->nombre, sizeof equipo->nombre) ||
+            !copiar_texto_consulta(sentencia, 2, equipo->categoria, sizeof equipo->categoria) ||
+            !copiar_texto_consulta(sentencia, 4, equipo->estado, sizeof equipo->estado)) {
+            fputs("No se pudo cargar el catalogo: hay datos fuera del formato admitido.\n", stderr);
+            sqlite3_finalize(sentencia);
+            return 0;
+        }
+
+        equipo->id = (int)identificador;
+        equipo->canales = sqlite3_column_int(sentencia, 3);
+        equipo->activo = sqlite3_column_int(sentencia, 5);
+        leidos++;
+    }
+
+    if (codigo != SQLITE_DONE) {
+        fprintf(stderr, "No se pudo leer el catalogo: %s\n", sqlite3_errmsg(db));
+        sqlite3_finalize(sentencia);
+        return 0;
+    }
+    if (sqlite3_finalize(sentencia) != SQLITE_OK) {
+        fprintf(stderr, "No se pudo terminar la consulta: %s\n", sqlite3_errmsg(db));
+        return 0;
+    }
+
+    *cantidad = leidos;
     return 1;
 }
 

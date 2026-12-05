@@ -59,7 +59,7 @@ int main(void)
             registrar_equipo(db);
             break;
         case 2:
-            puts("Seleccionaste consultar los equipos.");
+            consultar_equipos(db);
             break;
         case 0:
             puts("Cerrando AudioPlan.");

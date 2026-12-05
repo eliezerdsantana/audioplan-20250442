@@ -20,4 +20,9 @@ typedef struct {
  */
 void registrar_equipo(sqlite3 *db);
 
+/* Muestra las fichas guardadas, ordenadas por identificador.
+ * Entrada: conexion abierta. Retorno: ninguno; vuelve al menu.
+ */
+void consultar_equipos(sqlite3 *db);
+
 #endif

@@ -25,6 +25,13 @@ int datos_abrir(sqlite3 **db);
  */
 int datos_guardar_equipo(sqlite3 *db, const Equipo *equipo);
 
+/* Carga las fichas en el arreglo recibido, ordenadas por identificador.
+ * Entrada: conexion abierta, arreglo y capacidad positiva del arreglo.
+ * Salida: cantidad de fichas cargadas; queda en 0 si ocurre un error.
+ * Retorno: 1 si termino la consulta; 0 si fallo o no caben todas las fichas.
+ */
+int datos_cargar_equipos(sqlite3 *db, Equipo equipos[], int capacidad, int *cantidad);
+
 /* Cierra la conexion recibida.
  * Retorno: 1 si se cerro correctamente; 0 si ocurre un error.
  */
