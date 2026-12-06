@@ -9,6 +9,7 @@
 #include "datos.h"
 #include <limits.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* Abre el archivo de la base y prepara las tablas en una transaccion.
@@ -49,6 +50,22 @@ int datos_abrir(sqlite3 **db)
         "evento_id INTEGER NOT NULL REFERENCES eventos(id),"
         "equipo_id INTEGER NOT NULL REFERENCES equipos(id),"
         "PRIMARY KEY (evento_id, equipo_id)"
+        ");"
+        "CREATE TABLE IF NOT EXISTS fuentes ("
+        "id INTEGER PRIMARY KEY CHECK (id > 0),"
+        "evento_id INTEGER NOT NULL REFERENCES eventos(id),"
+        "nombre TEXT NOT NULL CHECK (length(CAST(nombre AS BLOB)) BETWEEN 1 AND 80 "
+        "AND length(trim(nombre)) > 0),"
+        "requeridos INTEGER NOT NULL CHECK (typeof(requeridos) = 'integer' "
+        "AND requeridos BETWEEN 1 AND 64),"
+        "UNIQUE (evento_id, id)"
+        ");"
+        "CREATE TABLE IF NOT EXISTS asignaciones ("
+        "evento_id INTEGER NOT NULL,"
+        "fuente_id INTEGER NOT NULL,"
+        "canal INTEGER NOT NULL CHECK (typeof(canal) = 'integer' AND canal BETWEEN 1 AND 64),"
+        "PRIMARY KEY (evento_id, canal),"
+        "FOREIGN KEY (evento_id, fuente_id) REFERENCES fuentes(evento_id, id)"
         ");"
         "COMMIT;";
     char *error = NULL;
@@ -483,6 +500,178 @@ int datos_cargar_eventos(sqlite3 *db, Evento eventos[], int capacidad, int *cant
         return 0;
     }
 
+    *cantidad = leidos;
+    return 1;
+}
+
+/* Valida la presentacion, el identificador y el limite antes de insertar.
+ * Entrada: conexion y fuente validada. Retorno: 1 al confirmar; 0 al fallar.
+ */
+int datos_guardar_fuente(sqlite3 *db, const Fuente *fuente)
+{
+    const char *consulta =
+        "SELECT EXISTS(SELECT 1 FROM eventos WHERE id = ?2),"
+        "EXISTS(SELECT 1 FROM fuentes WHERE id = ?1), COUNT(*) "
+        "FROM fuentes WHERE evento_id = ?2;";
+    const char *insercion =
+        "INSERT INTO fuentes (id, evento_id, nombre, requeridos) VALUES (?1, ?2, ?3, ?4);";
+    sqlite3_stmt *sentencia = NULL;
+    sqlite3_int64 cantidad;
+    int existe_evento;
+    int repetido;
+    int codigo;
+
+    if (fuente->id < 1 || fuente->evento_id < 1 ||
+        fuente->requeridos < 1 || fuente->requeridos > 64) {
+        puts("Los datos de la fuente no son validos.");
+        return 0;
+    }
+    if (sqlite3_exec(db, "BEGIN IMMEDIATE;", NULL, NULL, NULL) != SQLITE_OK) {
+        return error_guardado(db, NULL, "iniciar el registro de la fuente");
+    }
+    if (sqlite3_prepare_v2(db, consulta, -1, &sentencia, NULL) != SQLITE_OK) {
+        return error_guardado(db, sentencia, "preparar la comprobacion de la fuente");
+    }
+    if (sqlite3_bind_int(sentencia, 1, fuente->id) != SQLITE_OK ||
+        sqlite3_bind_int(sentencia, 2, fuente->evento_id) != SQLITE_OK) {
+        return error_guardado(db, sentencia, "indicar la fuente y su presentacion");
+    }
+    if (sqlite3_step(sentencia) != SQLITE_ROW) {
+        return error_guardado(db, sentencia, "comprobar la fuente");
+    }
+    existe_evento = sqlite3_column_int(sentencia, 0);
+    repetido = sqlite3_column_int(sentencia, 1);
+    cantidad = sqlite3_column_int64(sentencia, 2);
+    codigo = sqlite3_finalize(sentencia);
+    sentencia = NULL;
+    if (codigo != SQLITE_OK) {
+        return error_guardado(db, NULL, "terminar la comprobacion de la fuente");
+    }
+
+    if (!existe_evento) {
+        puts("No existe una presentacion con ese identificador.");
+        cancelar_guardado(db, NULL);
+        return 0;
+    }
+    if (repetido) {
+        puts("Ese identificador de fuente ya esta registrado.");
+        cancelar_guardado(db, NULL);
+        return 0;
+    }
+    if (cantidad >= MAX_FUENTES) {
+        printf("Se alcanzo el limite de %d fuentes en esta presentacion.\n", MAX_FUENTES);
+        cancelar_guardado(db, NULL);
+        return 0;
+    }
+
+    if (sqlite3_prepare_v2(db, insercion, -1, &sentencia, NULL) != SQLITE_OK) {
+        return error_guardado(db, sentencia, "preparar el registro de la fuente");
+    }
+    if (sqlite3_bind_int(sentencia, 1, fuente->id) != SQLITE_OK ||
+        sqlite3_bind_int(sentencia, 2, fuente->evento_id) != SQLITE_OK ||
+        sqlite3_bind_text(sentencia, 3, fuente->nombre, -1, SQLITE_TRANSIENT) != SQLITE_OK ||
+        sqlite3_bind_int(sentencia, 4, fuente->requeridos) != SQLITE_OK) {
+        return error_guardado(db, sentencia, "preparar los datos de la fuente");
+    }
+    if (sqlite3_step(sentencia) != SQLITE_DONE) {
+        return error_guardado(db, sentencia, "guardar la fuente");
+    }
+    codigo = sqlite3_finalize(sentencia);
+    sentencia = NULL;
+    if (codigo != SQLITE_OK) {
+        return error_guardado(db, NULL, "terminar el registro de la fuente");
+    }
+    if (sqlite3_exec(db, "COMMIT;", NULL, NULL, NULL) != SQLITE_OK) {
+        return error_guardado(db, NULL, "confirmar el registro de la fuente");
+    }
+    return 1;
+}
+
+/* Consulta primero en un arreglo acotado y entrega solo una copia completa.
+ * Una sola sentencia mantiene coherente la lectura de fuentes y asignaciones.
+ * Retorno: 1 al terminar; 0 al fallar, sin entregar un resultado parcial.
+ */
+int datos_cargar_fuentes(sqlite3 *db, int evento_id, Fuente **fuentes, int *cantidad)
+{
+    const char *sql =
+        "SELECT f.id, f.nombre, f.requeridos,"
+        "(SELECT COUNT(*) FROM asignaciones a "
+        "WHERE a.evento_id = e.id AND a.fuente_id = f.id) "
+        "FROM eventos e LEFT JOIN fuentes f ON f.evento_id = e.id "
+        "WHERE e.id = ?1;";
+    Fuente temporal[MAX_FUENTES];
+    sqlite3_stmt *sentencia = NULL;
+    int leidos = 0;
+    int encontrada = 0;
+    int codigo;
+
+    *fuentes = NULL;
+    *cantidad = 0;
+    if (sqlite3_prepare_v2(db, sql, -1, &sentencia, NULL) != SQLITE_OK) {
+        fprintf(stderr, "No se pudo preparar la consulta de fuentes: %s\n", sqlite3_errmsg(db));
+        sqlite3_finalize(sentencia);
+        return 0;
+    }
+    if (sqlite3_bind_int(sentencia, 1, evento_id) != SQLITE_OK) {
+        fprintf(stderr, "No se pudo indicar la presentacion: %s\n", sqlite3_errmsg(db));
+        sqlite3_finalize(sentencia);
+        return 0;
+    }
+
+    while ((codigo = sqlite3_step(sentencia)) == SQLITE_ROW) {
+        Fuente *fuente;
+        sqlite3_int64 identificador;
+        sqlite3_int64 requeridos;
+        sqlite3_int64 asignados;
+
+        encontrada = 1;
+        if (sqlite3_column_type(sentencia, 0) == SQLITE_NULL) {
+            continue;
+        }
+        if (leidos >= MAX_FUENTES) {
+            fputs("El listado supera el limite de fuentes de la presentacion.\n", stderr);
+            sqlite3_finalize(sentencia);
+            return 0;
+        }
+        fuente = &temporal[leidos];
+        identificador = sqlite3_column_int64(sentencia, 0);
+        requeridos = sqlite3_column_int64(sentencia, 2);
+        asignados = sqlite3_column_int64(sentencia, 3);
+        if (identificador < 1 || identificador > INT_MAX ||
+            requeridos < 1 || requeridos > 64 || asignados < 0 || asignados > requeridos ||
+            !copiar_texto_consulta(sentencia, 1, fuente->nombre, sizeof fuente->nombre)) {
+            fputs("No se pudieron cargar las fuentes: hay datos fuera del formato admitido.\n", stderr);
+            sqlite3_finalize(sentencia);
+            return 0;
+        }
+        fuente->id = (int)identificador;
+        fuente->evento_id = evento_id;
+        fuente->requeridos = (int)requeridos;
+        fuente->asignados = (int)asignados;
+        leidos++;
+    }
+
+    if (codigo != SQLITE_DONE) {
+        fprintf(stderr, "No se pudieron leer las fuentes: %s\n", sqlite3_errmsg(db));
+        sqlite3_finalize(sentencia);
+        return 0;
+    }
+    if (sqlite3_finalize(sentencia) != SQLITE_OK) {
+        fprintf(stderr, "No se pudo terminar la consulta de fuentes: %s\n", sqlite3_errmsg(db));
+        return 0;
+    }
+    if (!encontrada) {
+        puts("No existe una presentacion con ese identificador.");
+        return 0;
+    }
+    if (leidos > 0) {
+        *fuentes = malloc((size_t)leidos * sizeof **fuentes);
+        if (*fuentes == NULL) {
+            fputs("No hay memoria suficiente para consultar las fuentes.\n", stderr);
+            return 0;
+        }
+        memcpy(*fuentes, temporal, (size_t)leidos * sizeof **fuentes);
+    }
     *cantidad = leidos;
     return 1;
 }

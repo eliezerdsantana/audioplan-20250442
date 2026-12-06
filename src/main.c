@@ -11,6 +11,7 @@
 #include "datos.h"
 #include "equipos.h"
 #include "eventos.h"
+#include "montaje.h"
 
 #define FIN_ENTRADA (-1)
 #define OPCION_INVALIDA (-2)
@@ -140,6 +141,7 @@ int main(void)
         puts("\nAUDIOPLAN - MENU PRINCIPAL");
         puts("1. Equipos");
         puts("2. Presentaciones");
+        puts("3. Montaje y canales");
         puts("0. Salir");
 
         opcion = leer_opcion();
@@ -156,6 +158,11 @@ int main(void)
             break;
         case 2:
             if (!menu_presentaciones(db)) {
+                opcion = 0;
+            }
+            break;
+        case 3:
+            if (!menu_montaje(db)) {
                 opcion = 0;
             }
             break;
