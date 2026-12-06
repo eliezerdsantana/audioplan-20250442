@@ -59,6 +59,25 @@ int datos_guardar_fuente(sqlite3 *db, const Fuente *fuente);
  */
 int datos_cargar_fuentes(sqlite3 *db, int evento_id, Fuente **fuentes, int *cantidad);
 
+/* Carga una distribucion coherente y reconstruye su matriz.
+ * Entrada: conexion, ID de presentacion y montaje vacio.
+ * Salida: montaje completo; se libera con montaje_liberar. Queda vacio al fallar.
+ * Retorno: 1 si termino; 0 si falla o hay relaciones invalidas.
+ */
+int datos_cargar_montaje(sqlite3 *db, int evento_id, Montaje *montaje);
+
+/* Modifican una asignacion despues de comprobar la matriz en una transaccion.
+ * Retorno: 1 al confirmar; 0 si se rechaza o falla, conservando lo anterior.
+ */
+int datos_asignar_canal(sqlite3 *db, int evento_id, int fuente_id, int canal);
+int datos_cambiar_canal(sqlite3 *db, int evento_id, int fuente_id, int actual, int nuevo);
+int datos_retirar_canal(sqlite3 *db, int evento_id, int fuente_id, int canal);
+
+/* Cambia la consola y su reserva sin perder fuentes ni asignaciones.
+ * Retorno: 1 al confirmar; 0 si no es compatible, esta ocupada o falla.
+ */
+int datos_cambiar_consola(sqlite3 *db, int evento_id, int consola_id);
+
 /* Cierra la conexion recibida.
  * Retorno: 1 si se cerro correctamente; 0 si ocurre un error.
  */

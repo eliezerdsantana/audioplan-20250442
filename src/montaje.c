@@ -13,6 +13,7 @@
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 /* Captura una fuente y la vincula a la presentacion seleccionada.
  * Entrada: conexion e identificador de presentacion. Retorno: ninguno.
@@ -74,6 +75,71 @@ static int comparar_fuentes_por_id(const void *izquierda, const void *derecha)
     return 0;
 }
 
+/* Centraliza el orden requerido por las consultas y la busqueda binaria. */
+void montaje_ordenar_fuentes(Fuente fuentes[], int cantidad)
+{
+    if (cantidad > 1) {
+        qsort(fuentes, (size_t)cantidad, sizeof *fuentes, comparar_fuentes_por_id);
+    }
+}
+
+/* Descarta la mitad del intervalo en cada paso hasta encontrar el ID. */
+int montaje_buscar_fuente(const Montaje *montaje, int fuente_id)
+{
+    int izquierda = 0;
+    int derecha = montaje->cantidad - 1;
+
+    while (izquierda <= derecha) {
+        int medio = izquierda + (derecha - izquierda) / 2;
+        int id = montaje->fuentes[medio].id;
+
+        if (id == fuente_id) {
+            return medio;
+        }
+        if (id < fuente_id) {
+            izquierda = medio + 1;
+        } else {
+            derecha = medio - 1;
+        }
+    }
+    return -1;
+}
+
+/* Cuenta los canales asignados a la fuente de una fila. */
+int montaje_suma_fila(const Montaje *montaje, int fila)
+{
+    int suma = 0;
+
+    if (fila < 0 || fila >= montaje->cantidad) {
+        return -1;
+    }
+    for (int columna = 0; columna < montaje->consola.canales; columna++) {
+        suma += montaje->matriz[fila][columna];
+    }
+    return suma;
+}
+
+/* Cuenta las fuentes que utilizan un canal de la consola. */
+int montaje_suma_columna(const Montaje *montaje, int canal)
+{
+    int suma = 0;
+
+    if (canal < 1 || canal > montaje->consola.canales) {
+        return -1;
+    }
+    for (int fila = 0; fila < montaje->cantidad; fila++) {
+        suma += montaje->matriz[fila][canal - 1];
+    }
+    return suma;
+}
+
+/* Permite liberar tanto un montaje cargado como uno que quedo vacio. */
+void montaje_liberar(Montaje *montaje)
+{
+    free(montaje->fuentes);
+    *montaje = (Montaje){0};
+}
+
 /* Muestra las necesidades de las fuentes y libera el arreglo consultado.
  * Entrada: conexion e identificador de presentacion. Retorno: ninguno.
  */
@@ -92,7 +158,7 @@ static void consultar_fuentes(sqlite3 *db, int evento_id)
         return;
     }
 
-    qsort(fuentes, (size_t)cantidad, sizeof *fuentes, comparar_fuentes_por_id);
+    montaje_ordenar_fuentes(fuentes, cantidad);
     printf("\nFUENTES DE LA PRESENTACION %d (ordenadas por ID)\n", evento_id);
     for (int i = 0; i < cantidad; i++) {
         const Fuente *fuente = &fuentes[i];
@@ -108,6 +174,158 @@ static void consultar_fuentes(sqlite3 *db, int evento_id)
            "Canales asignados: %d\nCanales pendientes: %d\n",
            cantidad, requeridos, asignados, requeridos - asignados);
     free(fuentes);
+}
+
+/* Muestra la distribucion, las necesidades y la capacidad sin cambiar datos.
+ * Retorno: 1 si se mostro y hay fuentes cuando se exigen; 0 si no se puede operar.
+ */
+static int mostrar_distribucion(sqlite3 *db, int evento_id, int necesita_fuentes)
+{
+    Montaje montaje = {0};
+    int requeridos = 0;
+    int asignados = 0;
+    int faltantes;
+    int hay_fuentes;
+
+    if (!datos_cargar_montaje(db, evento_id, &montaje)) {
+        return 0;
+    }
+    printf("\nDISTRIBUCION DE CANALES\nPresentacion: %d - %s\n"
+           "Consola: %d - %s\nCapacidad: %d\n",
+           montaje.evento.id, montaje.evento.nombre,
+           montaje.consola.id, montaje.consola.nombre, montaje.consola.canales);
+    if (!montaje.consola.activo || strcmp(montaje.consola.estado, "OPERATIVO") != 0) {
+        printf("Consola no disponible: activo=%s; estado=%s\n",
+               montaje.consola.activo ? "SI" : "NO", montaje.consola.estado);
+    }
+    for (int fila = 0; fila < montaje.cantidad; fila++) {
+        int usados = montaje_suma_fila(&montaje, fila);
+        const Fuente *fuente = &montaje.fuentes[fila];
+
+        printf("Fuente %d - %s: requeridos=%d; asignados=%d; pendientes=%d\n",
+               fuente->id, fuente->nombre, fuente->requeridos,
+               usados, fuente->requeridos - usados);
+        requeridos += fuente->requeridos;
+        asignados += usados;
+    }
+    puts("");
+    for (int canal = 1; canal <= montaje.consola.canales; canal++) {
+        if (montaje_suma_columna(&montaje, canal) == 0) {
+            printf("Canal %d: LIBRE\n", canal);
+        } else {
+            for (int fila = 0; fila < montaje.cantidad; fila++) {
+                if (montaje.matriz[fila][canal - 1]) {
+                    printf("Canal %d: fuente %d - %s\n", canal,
+                           montaje.fuentes[fila].id, montaje.fuentes[fila].nombre);
+                    break;
+                }
+            }
+        }
+    }
+    faltantes = requeridos > montaje.consola.canales ? requeridos - montaje.consola.canales : 0;
+    printf("\nCanales requeridos: %d\nCanales asignados: %d\n"
+           "Canales pendientes: %d\nCanales libres: %d\nFaltantes por capacidad: %d\n",
+           requeridos, asignados, requeridos - asignados,
+           montaje.consola.canales - asignados, faltantes);
+    hay_fuentes = montaje.cantidad > 0;
+    if (!hay_fuentes) {
+        puts("Registra al menos una fuente para planificar el montaje.");
+    }
+    montaje_liberar(&montaje);
+    return !necesita_fuentes || hay_fuentes;
+}
+
+/* Lee un numero positivo para una operacion del montaje.
+ * Retorno: 1 si se recibio un valor valido; 0 si se rechaza o termina la entrada.
+ */
+static int pedir_numero(const char *pregunta, int maximo, int *valor)
+{
+    long numero;
+    int resultado = entrada_entero(pregunta, 1, maximo, &numero);
+
+    if (resultado != 1) {
+        puts(resultado == -1 ? "\nEntrada finalizada." : "Valor no valido.");
+        return 0;
+    }
+    *valor = (int)numero;
+    return 1;
+}
+
+/* Solicita una fuente y un canal libre y confirma solo despues del COMMIT. */
+static void asignar_canal(sqlite3 *db, int evento_id)
+{
+    int fuente;
+    int canal;
+
+    if (!mostrar_distribucion(db, evento_id, 1) ||
+        !pedir_numero("Identificador de la fuente: ", INT_MAX, &fuente) ||
+        !pedir_numero("Canal que quieres asignar (1-64): ", MAX_CANALES, &canal)) {
+        return;
+    }
+    if (datos_asignar_canal(db, evento_id, fuente, canal)) {
+        printf("Canal asignado: fuente=%d; canal=%d\n", fuente, canal);
+    }
+}
+
+/* Sustituye una asignacion; una peticion invalida conserva el canal anterior. */
+static void cambiar_canal(sqlite3 *db, int evento_id)
+{
+    int fuente;
+    int actual;
+    int nuevo;
+
+    if (!mostrar_distribucion(db, evento_id, 1) ||
+        !pedir_numero("Identificador de la fuente: ", INT_MAX, &fuente) ||
+        !pedir_numero("Canal actual: ", MAX_CANALES, &actual) ||
+        !pedir_numero("Canal nuevo: ", MAX_CANALES, &nuevo)) {
+        return;
+    }
+    if (datos_cambiar_canal(db, evento_id, fuente, actual, nuevo)) {
+        printf("Canal cambiado: fuente=%d; anterior=%d; nuevo=%d\n", fuente, actual, nuevo);
+    }
+}
+
+/* Retira una asignacion sin eliminar la fuente ni reducir su demanda. */
+static void retirar_canal(sqlite3 *db, int evento_id)
+{
+    int fuente;
+    int canal;
+
+    if (!mostrar_distribucion(db, evento_id, 1) ||
+        !pedir_numero("Identificador de la fuente: ", INT_MAX, &fuente) ||
+        !pedir_numero("Canal que quieres retirar: ", MAX_CANALES, &canal)) {
+        return;
+    }
+    if (datos_retirar_canal(db, evento_id, fuente, canal)) {
+        printf("Canal retirado: fuente=%d; canal=%d\n", fuente, canal);
+    }
+}
+
+/* Presenta consolas elegibles y solicita un cambio compatible con el montaje. */
+static void cambiar_consola(sqlite3 *db, int evento_id)
+{
+    Equipo equipos[MAX_EQUIPOS];
+    int cantidad = 0;
+    int consola;
+
+    if (!mostrar_distribucion(db, evento_id, 0) ||
+        !datos_cargar_equipos(db, equipos, MAX_EQUIPOS, &cantidad)) {
+        return;
+    }
+    puts("\nCONSOLAS ACTIVAS Y OPERATIVAS");
+    for (int i = 0; i < cantidad; i++) {
+        if (equipos[i].activo && strcmp(equipos[i].categoria, "CONSOLA") == 0 &&
+            strcmp(equipos[i].estado, "OPERATIVO") == 0) {
+            printf("ID: %d | %s | Entradas: %d\n",
+                   equipos[i].id, equipos[i].nombre, equipos[i].canales);
+        }
+    }
+    if (!pedir_numero("Identificador de la consola nueva: ", INT_MAX, &consola)) {
+        return;
+    }
+    if (datos_cambiar_consola(db, evento_id, consola)) {
+        printf("Consola cambiada: presentacion=%d; consola=%d\n", evento_id, consola);
+    }
 }
 
 /* Carga las presentaciones, solicita una y ejecuta el submenu de fuentes.
@@ -155,12 +373,17 @@ int menu_montaje(sqlite3 *db)
     }
 
     do {
-        printf("\nMONTAJE: FUENTES DE AUDIO\nPresentacion: %d - %s\n",
+        printf("\nMONTAJE Y CANALES\nPresentacion: %d - %s\n",
                eventos[seleccion].id, eventos[seleccion].nombre);
         puts("1. Registrar fuente");
         puts("2. Consultar fuentes");
+        puts("3. Asignar canal");
+        puts("4. Cambiar canal");
+        puts("5. Retirar canal");
+        puts("6. Ver distribucion y faltantes");
+        puts("7. Cambiar consola");
         puts("0. Volver al menu principal");
-        resultado = entrada_entero("Elige una opcion: ", 0, 2, &numero);
+        resultado = entrada_entero("Elige una opcion: ", 0, 7, &numero);
         if (resultado == -1) {
             puts("\nEntrada finalizada.");
             return 0;
@@ -176,6 +399,21 @@ int menu_montaje(sqlite3 *db)
             break;
         case 2:
             consultar_fuentes(db, eventos[seleccion].id);
+            break;
+        case 3:
+            asignar_canal(db, eventos[seleccion].id);
+            break;
+        case 4:
+            cambiar_canal(db, eventos[seleccion].id);
+            break;
+        case 5:
+            retirar_canal(db, eventos[seleccion].id);
+            break;
+        case 6:
+            mostrar_distribucion(db, eventos[seleccion].id, 0);
+            break;
+        case 7:
+            cambiar_consola(db, eventos[seleccion].id);
             break;
         case 0:
             puts("Volviendo al menu principal.");

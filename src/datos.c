@@ -676,6 +676,357 @@ int datos_cargar_fuentes(sqlite3 *db, int evento_id, Fuente **fuentes, int *cant
     return 1;
 }
 
+/* Busca un equipo por ID en el arreglo ordenado que entrega la consulta. */
+static int buscar_equipo_ordenado(const Equipo equipos[], int cantidad, int id)
+{
+    int izquierda = 0;
+    int derecha = cantidad - 1;
+
+    while (izquierda <= derecha) {
+        int medio = izquierda + (derecha - izquierda) / 2;
+
+        if (equipos[medio].id == id) {
+            return medio;
+        }
+        if (equipos[medio].id < id) {
+            izquierda = medio + 1;
+        } else {
+            derecha = medio - 1;
+        }
+    }
+    return -1;
+}
+
+/* Descarta una carga incompleta y cancela solo la transaccion que ella inicio. */
+static int descartar_carga_montaje(sqlite3 *db, sqlite3_stmt *sentencia,
+                                 Montaje *montaje, int propia, const char *motivo)
+{
+    if (motivo != NULL) {
+        fprintf(stderr, "%s\n", motivo);
+    }
+    sqlite3_finalize(sentencia);
+    if (propia && !sqlite3_get_autocommit(db) &&
+        sqlite3_exec(db, "ROLLBACK;", NULL, NULL, NULL) != SQLITE_OK) {
+        fprintf(stderr, "No se pudo cancelar la consulta del montaje: %s\n", sqlite3_errmsg(db));
+    }
+    montaje_liberar(montaje);
+    return 0;
+}
+
+/* Lee una instantanea de presentacion, consola, fuentes y asignaciones.
+ * Reutiliza la transaccion del llamador si ya hay una; nunca inicia otra dentro.
+ */
+int datos_cargar_montaje(sqlite3 *db, int evento_id, Montaje *montaje)
+{
+    Evento eventos[MAX_EVENTOS];
+    Equipo equipos[MAX_EQUIPOS];
+    sqlite3_stmt *sentencia = NULL;
+    int propia = sqlite3_get_autocommit(db);
+    int cantidad = 0;
+    int encontrada = 0;
+    int posicion;
+    int codigo;
+
+    *montaje = (Montaje){0};
+    if (propia && sqlite3_exec(db, "BEGIN;", NULL, NULL, NULL) != SQLITE_OK) {
+        fprintf(stderr, "No se pudo iniciar la consulta del montaje: %s\n", sqlite3_errmsg(db));
+        return 0;
+    }
+    if (!datos_cargar_eventos(db, eventos, MAX_EVENTOS, &cantidad)) {
+        return descartar_carga_montaje(db, NULL, montaje, propia, NULL);
+    }
+    for (int i = 0; i < cantidad; i++) {
+        if (eventos[i].id == evento_id) {
+            montaje->evento = eventos[i];
+            encontrada = 1;
+            break;
+        }
+    }
+    if (!encontrada) {
+        puts("No existe una presentacion con ese identificador.");
+        return descartar_carga_montaje(db, NULL, montaje, propia, NULL);
+    }
+    if (!datos_cargar_equipos(db, equipos, MAX_EQUIPOS, &cantidad)) {
+        return descartar_carga_montaje(db, NULL, montaje, propia, NULL);
+    }
+    posicion = buscar_equipo_ordenado(equipos, cantidad, montaje->evento.consola_id);
+    if (posicion < 0 || strcmp(equipos[posicion].categoria, "CONSOLA") != 0 ||
+        equipos[posicion].canales < 1 || equipos[posicion].canales > MAX_CANALES) {
+        return descartar_carga_montaje(db, NULL, montaje, propia,
+                                     "La consola del montaje no tiene datos validos.");
+    }
+    montaje->consola = equipos[posicion];
+    if (!datos_cargar_fuentes(db, evento_id, &montaje->fuentes, &montaje->cantidad)) {
+        return descartar_carga_montaje(db, NULL, montaje, propia, NULL);
+    }
+    montaje_ordenar_fuentes(montaje->fuentes, montaje->cantidad);
+
+    if (sqlite3_prepare_v2(db, "SELECT fuente_id, canal FROM asignaciones WHERE evento_id=?1;",
+                           -1, &sentencia, NULL) != SQLITE_OK ||
+        sqlite3_bind_int(sentencia, 1, evento_id) != SQLITE_OK) {
+        fprintf(stderr, "No se pudo preparar la distribucion: %s\n", sqlite3_errmsg(db));
+        return descartar_carga_montaje(db, sentencia, montaje, propia, NULL);
+    }
+    while ((codigo = sqlite3_step(sentencia)) == SQLITE_ROW) {
+        sqlite3_int64 fuente_id = sqlite3_column_int64(sentencia, 0);
+        sqlite3_int64 canal = sqlite3_column_int64(sentencia, 1);
+        int fila;
+
+        if (fuente_id < 1 || fuente_id > INT_MAX ||
+            canal < 1 || canal > montaje->consola.canales) {
+            return descartar_carga_montaje(db, sentencia, montaje, propia,
+                                         "Hay asignaciones fuera del formato o capacidad del montaje.");
+        }
+        fila = montaje_buscar_fuente(montaje, (int)fuente_id);
+        if (fila < 0 || montaje_suma_columna(montaje, (int)canal) != 0) {
+            return descartar_carga_montaje(db, sentencia, montaje, propia,
+                                         "Hay asignaciones repetidas o fuentes de otra presentacion.");
+        }
+        montaje->matriz[fila][(int)canal - 1] = 1;
+    }
+    if (codigo != SQLITE_DONE) {
+        fprintf(stderr, "No se pudo leer la distribucion: %s\n", sqlite3_errmsg(db));
+        return descartar_carga_montaje(db, sentencia, montaje, propia, NULL);
+    }
+    codigo = sqlite3_finalize(sentencia);
+    sentencia = NULL;
+    if (codigo != SQLITE_OK) {
+        fprintf(stderr, "No se pudo terminar la distribucion: %s\n", sqlite3_errmsg(db));
+        return descartar_carga_montaje(db, NULL, montaje, propia, NULL);
+    }
+    for (int fila = 0; fila < montaje->cantidad; fila++) {
+        int suma = montaje_suma_fila(montaje, fila);
+
+        if (suma != montaje->fuentes[fila].asignados || suma > montaje->fuentes[fila].requeridos) {
+            return descartar_carga_montaje(db, NULL, montaje, propia,
+                                         "La distribucion no coincide con las necesidades de las fuentes.");
+        }
+    }
+    if (propia && sqlite3_exec(db, "COMMIT;", NULL, NULL, NULL) != SQLITE_OK) {
+        fprintf(stderr, "No se pudo terminar la consulta del montaje: %s\n", sqlite3_errmsg(db));
+        return descartar_carga_montaje(db, NULL, montaje, propia, NULL);
+    }
+    return 1;
+}
+
+/* Cancela un cambio rechazado y libera la instantanea que se uso al validar. */
+static int rechazar_cambio(sqlite3 *db, Montaje *montaje, const char *motivo)
+{
+    puts(motivo);
+    montaje_liberar(montaje);
+    cancelar_guardado(db, NULL);
+    return 0;
+}
+
+/* Informa un fallo SQL y libera la instantanea antes de cancelar la escritura. */
+static int error_cambio(sqlite3 *db, sqlite3_stmt *sentencia,
+                        Montaje *montaje, const char *accion)
+{
+    montaje_liberar(montaje);
+    return error_guardado(db, sentencia, accion);
+}
+
+/* Confirma el cambio solo despues de finalizar su sentencia correctamente. */
+static int confirmar_cambio(sqlite3 *db, sqlite3_stmt *sentencia, Montaje *montaje)
+{
+    if (sqlite3_finalize(sentencia) != SQLITE_OK) {
+        return error_cambio(db, NULL, montaje, "terminar el cambio del montaje");
+    }
+    if (sqlite3_exec(db, "COMMIT;", NULL, NULL, NULL) != SQLITE_OK) {
+        return error_cambio(db, NULL, montaje, "confirmar el cambio del montaje");
+    }
+    montaje_liberar(montaje);
+    return 1;
+}
+
+#define ASIGNAR_CANAL 1
+#define CAMBIAR_CANAL 2
+#define RETIRAR_CANAL 3
+
+/* Centraliza las reglas comunes de las tres operaciones sobre asignaciones. */
+static int modificar_asignacion(sqlite3 *db, int evento_id, int fuente_id,
+                                int actual, int nuevo, int operacion)
+{
+    Montaje montaje = {0};
+    sqlite3_stmt *sentencia = NULL;
+    const char *sql;
+    int fila;
+
+    if (sqlite3_exec(db, "BEGIN IMMEDIATE;", NULL, NULL, NULL) != SQLITE_OK) {
+        return error_guardado(db, NULL, "iniciar el cambio del montaje");
+    }
+    if (!datos_cargar_montaje(db, evento_id, &montaje)) {
+        cancelar_guardado(db, NULL);
+        return 0;
+    }
+    fila = montaje_buscar_fuente(&montaje, fuente_id);
+    if (fila < 0) {
+        return rechazar_cambio(db, &montaje, "La fuente no pertenece a esta presentacion.");
+    }
+    if (operacion != RETIRAR_CANAL && (!montaje.consola.activo ||
+        strcmp(montaje.consola.estado, "OPERATIVO") != 0)) {
+        return rechazar_cambio(db, &montaje, "La consola no esta activa y operativa.");
+    }
+    if (operacion != ASIGNAR_CANAL && (actual < 1 || actual > montaje.consola.canales ||
+        montaje.matriz[fila][actual - 1] == 0)) {
+        return rechazar_cambio(db, &montaje, "Ese canal no esta asignado a la fuente indicada.");
+    }
+    if (operacion != RETIRAR_CANAL) {
+        if (nuevo < 1 || nuevo > montaje.consola.canales) {
+            return rechazar_cambio(db, &montaje, "El canal esta fuera de la capacidad de la consola.");
+        }
+        if (operacion == CAMBIAR_CANAL && actual == nuevo) {
+            return rechazar_cambio(db, &montaje, "La asignacion ya utiliza ese canal.");
+        }
+        if (montaje_suma_columna(&montaje, nuevo) != 0) {
+            return rechazar_cambio(db, &montaje, "Ese canal ya esta asignado en esta presentacion.");
+        }
+        if (operacion == ASIGNAR_CANAL &&
+            montaje_suma_fila(&montaje, fila) >= montaje.fuentes[fila].requeridos) {
+            return rechazar_cambio(db, &montaje, "La fuente ya tiene todos los canales que requiere.");
+        }
+    }
+
+    if (operacion == ASIGNAR_CANAL) {
+        sql = "INSERT INTO asignaciones (evento_id, fuente_id, canal) VALUES (?1, ?2, ?3);";
+    } else if (operacion == CAMBIAR_CANAL) {
+        sql = "UPDATE asignaciones SET canal=?3 WHERE evento_id=?1 AND fuente_id=?2 AND canal=?4;";
+    } else {
+        sql = "DELETE FROM asignaciones WHERE evento_id=?1 AND fuente_id=?2 AND canal=?3;";
+    }
+    if (sqlite3_prepare_v2(db, sql, -1, &sentencia, NULL) != SQLITE_OK ||
+        sqlite3_bind_int(sentencia, 1, evento_id) != SQLITE_OK ||
+        sqlite3_bind_int(sentencia, 2, fuente_id) != SQLITE_OK ||
+        sqlite3_bind_int(sentencia, 3, operacion == RETIRAR_CANAL ? actual : nuevo) != SQLITE_OK ||
+        (operacion == CAMBIAR_CANAL && sqlite3_bind_int(sentencia, 4, actual) != SQLITE_OK)) {
+        return error_cambio(db, sentencia, &montaje, "preparar la asignacion");
+    }
+    if (sqlite3_step(sentencia) != SQLITE_DONE) {
+        return error_cambio(db, sentencia, &montaje, "guardar la asignacion");
+    }
+    if (sqlite3_changes(db) != 1) {
+        sqlite3_finalize(sentencia);
+        return rechazar_cambio(db, &montaje, "La asignacion no se modifico; se conserva la distribucion anterior.");
+    }
+    return confirmar_cambio(db, sentencia, &montaje);
+}
+
+/* Crea una asignacion sin ocupar un canal repetido ni exceder la demanda. */
+int datos_asignar_canal(sqlite3 *db, int evento_id, int fuente_id, int canal)
+{
+    return modificar_asignacion(db, evento_id, fuente_id, 0, canal, ASIGNAR_CANAL);
+}
+
+/* Sustituye el canal dentro de la misma transaccion que comprueba su destino. */
+int datos_cambiar_canal(sqlite3 *db, int evento_id, int fuente_id, int actual, int nuevo)
+{
+    return modificar_asignacion(db, evento_id, fuente_id, actual, nuevo, CAMBIAR_CANAL);
+}
+
+/* Permite retirar una conexion incluso si su consola dejo de estar operativa. */
+int datos_retirar_canal(sqlite3 *db, int evento_id, int fuente_id, int canal)
+{
+    return modificar_asignacion(db, evento_id, fuente_id, canal, 0, RETIRAR_CANAL);
+}
+
+/* Cambia la consola y sus reservas juntas, manteniendo los canales compatibles. */
+int datos_cambiar_consola(sqlite3 *db, int evento_id, int consola_id)
+{
+    const char *consulta =
+        "SELECT EXISTS(SELECT 1 FROM reservas r JOIN eventos e ON e.id=r.evento_id "
+        "WHERE r.equipo_id=?1 AND e.id<>?2 AND e.fecha=?3 "
+        "AND e.inicio_min<?5 AND e.fin_min>?4);";
+    const char *operaciones[3] = {
+        "UPDATE eventos SET consola_id=?1 WHERE id=?2;",
+        "INSERT INTO reservas (evento_id,equipo_id) VALUES (?1,?2) "
+        "ON CONFLICT(evento_id,equipo_id) DO NOTHING;",
+        "DELETE FROM reservas WHERE evento_id=?1 AND equipo_id=?2;"
+    };
+    Montaje montaje = {0};
+    Equipo equipos[MAX_EQUIPOS];
+    sqlite3_stmt *sentencia = NULL;
+    int cantidad = 0;
+    int posicion;
+    int cruce;
+    int codigo;
+    int parametros[3][2];
+
+    if (sqlite3_exec(db, "BEGIN IMMEDIATE;", NULL, NULL, NULL) != SQLITE_OK) {
+        return error_guardado(db, NULL, "iniciar el cambio de consola");
+    }
+    if (!datos_cargar_montaje(db, evento_id, &montaje)) {
+        cancelar_guardado(db, NULL);
+        return 0;
+    }
+    if (consola_id == montaje.consola.id) {
+        return rechazar_cambio(db, &montaje, "La presentacion ya utiliza esa consola.");
+    }
+    if (!datos_cargar_equipos(db, equipos, MAX_EQUIPOS, &cantidad)) {
+        montaje_liberar(&montaje);
+        cancelar_guardado(db, NULL);
+        return 0;
+    }
+    posicion = buscar_equipo_ordenado(equipos, cantidad, consola_id);
+    if (posicion < 0 || !equipos[posicion].activo ||
+        strcmp(equipos[posicion].categoria, "CONSOLA") != 0 ||
+        strcmp(equipos[posicion].estado, "OPERATIVO") != 0 ||
+        equipos[posicion].canales < 1 || equipos[posicion].canales > MAX_CANALES) {
+        return rechazar_cambio(db, &montaje, "La consola nueva no existe o no esta activa y operativa.");
+    }
+    for (int canal = equipos[posicion].canales + 1; canal <= montaje.consola.canales; canal++) {
+        if (montaje_suma_columna(&montaje, canal) != 0) {
+            return rechazar_cambio(db, &montaje, "Hay canales asignados que no caben en la consola nueva.");
+        }
+    }
+    if (sqlite3_prepare_v2(db, consulta, -1, &sentencia, NULL) != SQLITE_OK ||
+        sqlite3_bind_int(sentencia, 1, consola_id) != SQLITE_OK ||
+        sqlite3_bind_int(sentencia, 2, evento_id) != SQLITE_OK ||
+        sqlite3_bind_text(sentencia, 3, montaje.evento.fecha, -1, SQLITE_TRANSIENT) != SQLITE_OK ||
+        sqlite3_bind_int(sentencia, 4, montaje.evento.inicio_min) != SQLITE_OK ||
+        sqlite3_bind_int(sentencia, 5, montaje.evento.fin_min) != SQLITE_OK) {
+        return error_cambio(db, sentencia, &montaje, "comprobar la reserva de la consola nueva");
+    }
+    if (sqlite3_step(sentencia) != SQLITE_ROW) {
+        return error_cambio(db, sentencia, &montaje, "consultar las reservas de la consola nueva");
+    }
+    cruce = sqlite3_column_int(sentencia, 0);
+    codigo = sqlite3_finalize(sentencia);
+    sentencia = NULL;
+    if (codigo != SQLITE_OK) {
+        return error_cambio(db, NULL, &montaje, "terminar la comprobacion de reservas");
+    }
+    if (cruce) {
+        return rechazar_cambio(db, &montaje, "La consola nueva ya esta reservada durante ese horario.");
+    }
+
+    parametros[0][0] = consola_id;
+    parametros[0][1] = evento_id;
+    parametros[1][0] = evento_id;
+    parametros[1][1] = consola_id;
+    parametros[2][0] = evento_id;
+    parametros[2][1] = montaje.consola.id;
+    for (int paso = 0; paso < 3; paso++) {
+        if (sqlite3_prepare_v2(db, operaciones[paso], -1, &sentencia, NULL) != SQLITE_OK ||
+            sqlite3_bind_int(sentencia, 1, parametros[paso][0]) != SQLITE_OK ||
+            sqlite3_bind_int(sentencia, 2, parametros[paso][1]) != SQLITE_OK) {
+            return error_cambio(db, sentencia, &montaje, "preparar el cambio de consola y sus reservas");
+        }
+        if (sqlite3_step(sentencia) != SQLITE_DONE) {
+            return error_cambio(db, sentencia, &montaje, "cambiar la consola y sus reservas");
+        }
+        if (paso == 0 && sqlite3_changes(db) != 1) {
+            sqlite3_finalize(sentencia);
+            return rechazar_cambio(db, &montaje, "No se cambio la consola; se conserva el montaje anterior.");
+        }
+        codigo = sqlite3_finalize(sentencia);
+        sentencia = NULL;
+        if (codigo != SQLITE_OK) {
+            return error_cambio(db, NULL, &montaje, "terminar el cambio de consola y sus reservas");
+        }
+    }
+    return confirmar_cambio(db, NULL, &montaje);
+}
+
 /* Cierra la conexion recibida.
  * Retorno: 1 si se cerro correctamente; 0 si ocurre un error.
  */
