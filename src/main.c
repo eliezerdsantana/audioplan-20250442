@@ -60,6 +60,11 @@ static int menu_equipos(sqlite3 *db)
         puts("\nEQUIPOS");
         puts("1. Registrar equipo");
         puts("2. Consultar equipos");
+        puts("3. Editar equipo");
+        puts("4. Cambiar estado");
+        puts("5. Activar o dar de baja equipo");
+        puts("6. Buscar equipo por ID");
+        puts("7. Consultar equipos por nombre");
         puts("0. Volver al menu principal");
 
         opcion = leer_opcion();
@@ -74,6 +79,21 @@ static int menu_equipos(sqlite3 *db)
             break;
         case 2:
             consultar_equipos(db);
+            break;
+        case 3:
+            editar_equipo(db);
+            break;
+        case 4:
+            cambiar_estado_equipo(db);
+            break;
+        case 5:
+            cambiar_activo_equipo(db);
+            break;
+        case 6:
+            buscar_equipo(db);
+            break;
+        case 7:
+            consultar_equipos_por_nombre(db);
             break;
         case 0:
             puts("Volviendo al menu principal.");

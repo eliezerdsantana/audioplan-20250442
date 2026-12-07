@@ -293,6 +293,135 @@ int datos_cargar_equipos(sqlite3 *db, Equipo equipos[], int capacidad, int *cant
     return 1;
 }
 
+/* Finaliza una actualizacion y confirma solo si se encontro el equipo. */
+static int confirmar_actualizacion_equipo(sqlite3 *db, sqlite3_stmt *sentencia)
+{
+    int modificados = sqlite3_changes(db);
+
+    if (sqlite3_finalize(sentencia) != SQLITE_OK) {
+        return error_guardado(db, NULL, "terminar la actualizacion del equipo");
+    }
+    if (modificados != 1) {
+        puts("No existe un equipo con ese identificador.");
+        cancelar_guardado(db, NULL);
+        return 0;
+    }
+    if (sqlite3_exec(db, "COMMIT;", NULL, NULL, NULL) != SQLITE_OK) {
+        return error_guardado(db, NULL, "confirmar la actualizacion del equipo");
+    }
+    return 1;
+}
+
+/* Comprueba el efecto de los cambios sobre las reservas y canales existentes. */
+int datos_editar_equipo(sqlite3 *db, const Equipo *equipo)
+{
+    const char *consulta =
+        "SELECT categoria, EXISTS(SELECT 1 FROM reservas WHERE equipo_id=?1),"
+        "COALESCE((SELECT MAX(a.canal) FROM asignaciones a "
+        "JOIN eventos e ON e.id=a.evento_id WHERE e.consola_id=?1),0) "
+        "FROM equipos WHERE id=?1;";
+    const char *actualizacion =
+        "UPDATE equipos SET nombre=?1, categoria=?2, canales=?3 WHERE id=?4;";
+    sqlite3_stmt *sentencia = NULL;
+    char categoria[20];
+    int reservado;
+    int ultimo_canal;
+    int codigo;
+
+    if (sqlite3_exec(db, "BEGIN IMMEDIATE;", NULL, NULL, NULL) != SQLITE_OK) {
+        return error_guardado(db, NULL, "iniciar la edicion del equipo");
+    }
+    if (sqlite3_prepare_v2(db, consulta, -1, &sentencia, NULL) != SQLITE_OK ||
+        sqlite3_bind_int(sentencia, 1, equipo->id) != SQLITE_OK) {
+        return error_guardado(db, sentencia, "preparar la comprobacion del equipo");
+    }
+    codigo = sqlite3_step(sentencia);
+    if (codigo == SQLITE_DONE) {
+        puts("No existe un equipo con ese identificador.");
+        cancelar_guardado(db, sentencia);
+        return 0;
+    }
+    if (codigo != SQLITE_ROW ||
+        !copiar_texto_consulta(sentencia, 0, categoria, sizeof categoria)) {
+        return error_guardado(db, sentencia, "comprobar la ficha del equipo");
+    }
+    reservado = sqlite3_column_int(sentencia, 1);
+    ultimo_canal = sqlite3_column_int(sentencia, 2);
+    codigo = sqlite3_finalize(sentencia);
+    sentencia = NULL;
+    if (codigo != SQLITE_OK) {
+        return error_guardado(db, NULL, "terminar la comprobacion del equipo");
+    }
+
+    if (reservado && strcmp(categoria, equipo->categoria) != 0) {
+        puts("No se puede cambiar la categoria de un equipo con reservas.");
+        cancelar_guardado(db, NULL);
+        return 0;
+    }
+    if (equipo->canales < ultimo_canal) {
+        printf("No se puede reducir la capacidad: el canal %d esta asignado.\n", ultimo_canal);
+        cancelar_guardado(db, NULL);
+        return 0;
+    }
+
+    if (sqlite3_prepare_v2(db, actualizacion, -1, &sentencia, NULL) != SQLITE_OK ||
+        sqlite3_bind_text(sentencia, 1, equipo->nombre, -1, SQLITE_TRANSIENT) != SQLITE_OK ||
+        sqlite3_bind_text(sentencia, 2, equipo->categoria, -1, SQLITE_TRANSIENT) != SQLITE_OK ||
+        sqlite3_bind_int(sentencia, 3, equipo->canales) != SQLITE_OK ||
+        sqlite3_bind_int(sentencia, 4, equipo->id) != SQLITE_OK ||
+        sqlite3_step(sentencia) != SQLITE_DONE) {
+        return error_guardado(db, sentencia, "actualizar la ficha del equipo");
+    }
+    return confirmar_actualizacion_equipo(db, sentencia);
+}
+
+/* Cambia un solo campo de disponibilidad; los demas datos no se modifican.
+ * Un estado NULL indica que se cambiara la marca de activo.
+ */
+static int actualizar_disponibilidad(sqlite3 *db, int id, const char *estado, int activo)
+{
+    const char *sql = estado != NULL
+        ? "UPDATE equipos SET estado=?1 WHERE id=?2;"
+        : "UPDATE equipos SET activo=?1 WHERE id=?2;";
+    sqlite3_stmt *sentencia = NULL;
+    int codigo;
+
+    if (sqlite3_exec(db, "BEGIN IMMEDIATE;", NULL, NULL, NULL) != SQLITE_OK) {
+        return error_guardado(db, NULL, "iniciar el cambio de disponibilidad");
+    }
+    if (sqlite3_prepare_v2(db, sql, -1, &sentencia, NULL) != SQLITE_OK) {
+        return error_guardado(db, sentencia, "preparar el cambio de disponibilidad");
+    }
+    codigo = estado != NULL
+        ? sqlite3_bind_text(sentencia, 1, estado, -1, SQLITE_TRANSIENT)
+        : sqlite3_bind_int(sentencia, 1, activo);
+    if (codigo != SQLITE_OK ||
+        sqlite3_bind_int(sentencia, 2, id) != SQLITE_OK ||
+        sqlite3_step(sentencia) != SQLITE_DONE) {
+        return error_guardado(db, sentencia, "cambiar la disponibilidad");
+    }
+    return confirmar_actualizacion_equipo(db, sentencia);
+}
+
+int datos_cambiar_estado_equipo(sqlite3 *db, int id, const char *estado)
+{
+    if (estado == NULL || (strcmp(estado, "OPERATIVO") != 0 &&
+        strcmp(estado, "REVISION") != 0 && strcmp(estado, "FUERA_SERVICIO") != 0)) {
+        puts("Estado no valido.");
+        return 0;
+    }
+    return actualizar_disponibilidad(db, id, estado, 0);
+}
+
+int datos_cambiar_activo_equipo(sqlite3 *db, int id, int activo)
+{
+    if (activo != 0 && activo != 1) {
+        puts("Marca de activo no valida.");
+        return 0;
+    }
+    return actualizar_disponibilidad(db, id, NULL, activo);
+}
+
 /* Comprueba las reglas y guarda una presentacion con la reserva de su consola.
  * Entrada: conexion abierta y ficha validada.
  * Retorno: 1 despues del COMMIT; 0 si se rechazo o fallo el guardado.
@@ -695,6 +824,25 @@ static int buscar_equipo_ordenado(const Equipo equipos[], int cantidad, int id)
         }
     }
     return -1;
+}
+
+/* Reutiliza la busqueda binaria sobre el catalogo ordenado por ID. */
+int datos_buscar_equipo(sqlite3 *db, int id, Equipo *equipo)
+{
+    Equipo equipos[MAX_EQUIPOS];
+    int cantidad = 0;
+    int posicion;
+
+    if (!datos_cargar_equipos(db, equipos, MAX_EQUIPOS, &cantidad)) {
+        return 0;
+    }
+    posicion = buscar_equipo_ordenado(equipos, cantidad, id);
+    if (posicion < 0) {
+        puts("No existe un equipo con ese identificador.");
+        return 0;
+    }
+    *equipo = equipos[posicion];
+    return 1;
 }
 
 /* Descarta una carga incompleta y cancela solo la transaccion que ella inicio. */

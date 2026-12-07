@@ -25,4 +25,11 @@ void registrar_equipo(sqlite3 *db);
  */
 void consultar_equipos(sqlite3 *db);
 
+/* Operaciones de consulta y actualizacion del catalogo. */
+void editar_equipo(sqlite3 *db);
+void cambiar_estado_equipo(sqlite3 *db);
+void cambiar_activo_equipo(sqlite3 *db);
+void buscar_equipo(sqlite3 *db);
+void consultar_equipos_por_nombre(sqlite3 *db);
+
 #endif

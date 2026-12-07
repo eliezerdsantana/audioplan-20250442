@@ -34,6 +34,23 @@ int datos_guardar_equipo(sqlite3 *db, const Equipo *equipo);
  */
 int datos_cargar_equipos(sqlite3 *db, Equipo equipos[], int capacidad, int *cantidad);
 
+/* Localiza un equipo por ID sobre el catalogo ordenado.
+ * Retorno: 1 si existe; 0 si no existe o falla la consulta.
+ */
+int datos_buscar_equipo(sqlite3 *db, int id, Equipo *equipo);
+
+/* Edita nombre, categoria y capacidad sin modificar ID, estado ni marca de activo.
+ * Rechaza cambios que dejen reservas o canales existentes invalidos.
+ * Retorno: 1 al confirmar; 0 si se rechaza o falla.
+ */
+int datos_editar_equipo(sqlite3 *db, const Equipo *equipo);
+
+/* Actualizan la disponibilidad sin eliminar reservas ni registros.
+ * Retorno: 1 al confirmar; 0 si se rechaza o falla.
+ */
+int datos_cambiar_estado_equipo(sqlite3 *db, int id, const char *estado);
+int datos_cambiar_activo_equipo(sqlite3 *db, int id, int activo);
+
 /* Guarda una presentacion validada y reserva su consola en una transaccion.
  * Entrada: conexion abierta y ficha de la presentacion.
  * Retorno: 1 si se confirmo; 0 si se rechazo o fallo, conservando el estado anterior.

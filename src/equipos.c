@@ -8,6 +8,7 @@
 
 #include "equipos.h"
 #include "datos.h"
+#include "entrada.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -212,10 +213,31 @@ void registrar_equipo(sqlite3 *db)
            equipo.id, equipo.nombre, equipo.categoria, equipo.canales, equipo.estado);
 }
 
-/* Consulta y muestra las fichas, incluidas las que esten inactivas.
- * Entrada: conexion abierta. Retorno: ninguno; vuelve al menu.
- */
-void consultar_equipos(sqlite3 *db)
+/* Muestra los datos de una sola ficha. */
+static void mostrar_equipo(const Equipo *equipo)
+{
+    printf("\nID: %d\nNombre: %s\nCategoria: %s\n"
+           "Entradas: %d\nEstado: %s\nActivo: %s\n",
+           equipo->id, equipo->nombre, equipo->categoria,
+           equipo->canales, equipo->estado,
+           equipo->activo ? "SI" : "NO");
+}
+
+/* Comparacion usada por qsort: nombre y luego ID para desempatar. */
+static int comparar_equipos_por_nombre(const void *izquierda, const void *derecha)
+{
+    const Equipo *a = izquierda;
+    const Equipo *b = derecha;
+    int orden = strcmp(a->nombre, b->nombre);
+
+    if (orden != 0) {
+        return orden;
+    }
+    return (a->id > b->id) - (a->id < b->id);
+}
+
+/* Consulta todas las fichas, incluidas las inactivas, en el orden solicitado. */
+static void listar_equipos(sqlite3 *db, int por_nombre)
 {
     Equipo equipos[MAX_EQUIPOS];
     int cantidad = 0;
@@ -223,22 +245,130 @@ void consultar_equipos(sqlite3 *db)
     if (!datos_cargar_equipos(db, equipos, MAX_EQUIPOS, &cantidad)) {
         return;
     }
-
     if (cantidad == 0) {
         puts("Todavia no hay equipos registrados.");
         return;
     }
-
-    puts("\nEQUIPOS REGISTRADOS (ordenados por ID)");
-    for (int i = 0; i < cantidad; i++) {
-        const Equipo *equipo = &equipos[i];
-
-        printf("\nID: %d\nNombre: %s\nCategoria: %s\n"
-               "Entradas: %d\nEstado: %s\nActivo: %s\n",
-               equipo->id, equipo->nombre, equipo->categoria,
-               equipo->canales, equipo->estado,
-               equipo->activo ? "SI" : "NO");
+    if (por_nombre) {
+        qsort(equipos, (size_t)cantidad, sizeof equipos[0], comparar_equipos_por_nombre);
+        puts("\nEQUIPOS REGISTRADOS (ordenados por nombre)");
+    } else {
+        puts("\nEQUIPOS REGISTRADOS (ordenados por ID)");
     }
-
+    for (int i = 0; i < cantidad; i++) {
+        mostrar_equipo(&equipos[i]);
+    }
     printf("\nTotal de equipos: %d\n", cantidad);
+}
+
+void consultar_equipos(sqlite3 *db)
+{
+    listar_equipos(db, 0);
+}
+
+void consultar_equipos_por_nombre(sqlite3 *db)
+{
+    listar_equipos(db, 1);
+}
+
+/* Solicita un ID y recupera y muestra su ficha actual. */
+static int seleccionar_equipo(sqlite3 *db, Equipo *equipo)
+{
+    long id;
+
+    if (entrada_entero("Identificador del equipo: ", 1, INT_MAX, &id) != 1) {
+        puts("Identificador no valido o entrada finalizada.");
+        return 0;
+    }
+    if (!datos_buscar_equipo(db, (int)id, equipo)) {
+        return 0;
+    }
+    mostrar_equipo(equipo);
+    return 1;
+}
+
+void buscar_equipo(sqlite3 *db)
+{
+    Equipo equipo = {0};
+
+    seleccionar_equipo(db, &equipo);
+}
+
+/* Modifica la ficha basica; el estado y la baja tienen opciones propias. */
+void editar_equipo(sqlite3 *db)
+{
+    Equipo equipo = {0};
+    const char categorias[5][20] = {
+        "CONSOLA", "MICROFONO", "DI", "INSTRUMENTO", "OTRO"
+    };
+    long opcion;
+
+    if (!seleccionar_equipo(db, &equipo) ||
+        entrada_nombre("Nombre nuevo: ", equipo.nombre) != 1) {
+        return;
+    }
+    puts("\nCATEGORIA DEL EQUIPO");
+    for (int i = 0; i < 5; i++) {
+        printf("%d. %s\n", i + 1, categorias[i]);
+    }
+    if (entrada_entero("Elige una categoria (1-5): ", 1, 5, &opcion) != 1) {
+        puts("Categoria no valida.");
+        return;
+    }
+    strcpy(equipo.categoria, categorias[opcion - 1]);
+    equipo.canales = 0;
+    if (strcmp(equipo.categoria, "CONSOLA") == 0) {
+        if (entrada_entero("Cantidad de entradas de la consola (1-64): ",
+                          1, 64, &opcion) != 1) {
+            puts("Cantidad de entradas no valida.");
+            return;
+        }
+        equipo.canales = (int)opcion;
+    }
+    if (datos_editar_equipo(db, &equipo)) {
+        puts("Equipo actualizado.");
+    }
+}
+
+/* Cambia el estado operativo sin retirar sus reservas. */
+void cambiar_estado_equipo(sqlite3 *db)
+{
+    Equipo equipo = {0};
+    const char estados[3][20] = {"OPERATIVO", "REVISION", "FUERA_SERVICIO"};
+    long opcion;
+
+    if (!seleccionar_equipo(db, &equipo)) {
+        return;
+    }
+    puts("\nESTADO DEL EQUIPO");
+    for (int i = 0; i < 3; i++) {
+        printf("%d. %s\n", i + 1, estados[i]);
+    }
+    if (entrada_entero("Elige un estado (1-3): ", 1, 3, &opcion) != 1) {
+        puts("Estado no valido.");
+        return;
+    }
+    if (datos_cambiar_estado_equipo(db, equipo.id, estados[opcion - 1])) {
+        printf("Estado actualizado: %s\n", estados[opcion - 1]);
+        puts("Las reservas existentes se conservan.");
+    }
+}
+
+/* Baja logica o reactivacion: no elimina filas ni cambia el estado operativo. */
+void cambiar_activo_equipo(sqlite3 *db)
+{
+    Equipo equipo = {0};
+    long activo;
+
+    if (!seleccionar_equipo(db, &equipo)) {
+        return;
+    }
+    if (entrada_entero("0. Dar de baja | 1. Activar: ", 0, 1, &activo) != 1) {
+        puts("Opcion no valida.");
+        return;
+    }
+    if (datos_cambiar_activo_equipo(db, equipo.id, (int)activo)) {
+        puts(activo ? "Equipo activado." : "Equipo dado de baja.");
+        puts("El registro y las reservas existentes se conservan.");
+    }
 }
