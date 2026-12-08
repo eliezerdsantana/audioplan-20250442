@@ -5,3 +5,4 @@ build/
 *.db-wal
 *.db-shm
 *.db-journal
+reporte_*.txt

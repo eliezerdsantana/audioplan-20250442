@@ -95,6 +95,14 @@ int datos_retirar_canal(sqlite3 *db, int evento_id, int fuente_id, int canal);
  */
 int datos_cambiar_consola(sqlite3 *db, int evento_id, int consola_id);
 
+/* Administra las reservas adicionales sin eliminar la reserva de la consola principal. */
+int datos_reservar_equipo(sqlite3 *db, int evento_id, int equipo_id);
+int datos_retirar_reserva(sqlite3 *db, int evento_id, int equipo_id);
+
+/* Consulta los equipos reservados, su estado y posibles cruces, ordenados por ID. */
+int datos_cargar_reservas(sqlite3 *db, int evento_id, Reserva reservas[],
+                         int capacidad, int *cantidad);
+
 /* Cierra la conexion recibida.
  * Retorno: 1 si se cerro correctamente; 0 si ocurre un error.
  */

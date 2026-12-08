@@ -1175,6 +1175,151 @@ int datos_cambiar_consola(sqlite3 *db, int evento_id, int consola_id)
     return confirmar_cambio(db, NULL, &montaje);
 }
 
+/* Comprueba existencia, disponibilidad y horarios dentro de una transaccion. */
+int datos_reservar_equipo(sqlite3 *db, int evento_id, int equipo_id)
+{
+    const char *consulta =
+        "SELECT EXISTS(SELECT 1 FROM eventos WHERE id=?1),"
+        "EXISTS(SELECT 1 FROM equipos WHERE id=?2),"
+        "EXISTS(SELECT 1 FROM equipos WHERE id=?2 AND activo=1 AND estado='OPERATIVO'),"
+        "EXISTS(SELECT 1 FROM reservas WHERE evento_id=?1 AND equipo_id=?2),"
+        "EXISTS(SELECT 1 FROM reservas r JOIN eventos ocupado ON ocupado.id=r.evento_id "
+        "JOIN eventos actual ON actual.id=?1 "
+        "WHERE r.equipo_id=?2 AND ocupado.id<>actual.id AND ocupado.fecha=actual.fecha "
+        "AND ocupado.inicio_min<actual.fin_min AND ocupado.fin_min>actual.inicio_min);";
+    sqlite3_stmt *sentencia = NULL;
+    const char *motivo = NULL;
+
+    if (sqlite3_exec(db, "BEGIN IMMEDIATE;", NULL, NULL, NULL) != SQLITE_OK) {
+        return error_guardado(db, NULL, "iniciar la reserva");
+    }
+    if (sqlite3_prepare_v2(db, consulta, -1, &sentencia, NULL) != SQLITE_OK ||
+        sqlite3_bind_int(sentencia, 1, evento_id) != SQLITE_OK ||
+        sqlite3_bind_int(sentencia, 2, equipo_id) != SQLITE_OK ||
+        sqlite3_step(sentencia) != SQLITE_ROW) {
+        return error_guardado(db, sentencia, "comprobar el equipo y el horario");
+    }
+    if (!sqlite3_column_int(sentencia, 0)) {
+        motivo = "La presentacion no existe.";
+    } else if (!sqlite3_column_int(sentencia, 1)) {
+        motivo = "El equipo no existe.";
+    } else if (sqlite3_column_int(sentencia, 3)) {
+        motivo = "El equipo ya esta reservado para esta presentacion.";
+    } else if (!sqlite3_column_int(sentencia, 2)) {
+        motivo = "El equipo no esta activo y operativo.";
+    } else if (sqlite3_column_int(sentencia, 4)) {
+        motivo = "El equipo ya esta reservado en un horario coincidente.";
+    }
+    if (sqlite3_finalize(sentencia) != SQLITE_OK) {
+        return error_guardado(db, NULL, "terminar la comprobacion de la reserva");
+    }
+    sentencia = NULL;
+    if (motivo != NULL) {
+        puts(motivo);
+        cancelar_guardado(db, NULL);
+        return 0;
+    }
+    if (sqlite3_prepare_v2(db, "INSERT INTO reservas(evento_id,equipo_id) VALUES(?1,?2);",
+                           -1, &sentencia, NULL) != SQLITE_OK ||
+        sqlite3_bind_int(sentencia, 1, evento_id) != SQLITE_OK ||
+        sqlite3_bind_int(sentencia, 2, equipo_id) != SQLITE_OK ||
+        sqlite3_step(sentencia) != SQLITE_DONE) {
+        return error_guardado(db, sentencia, "guardar la reserva");
+    }
+    if (sqlite3_finalize(sentencia) != SQLITE_OK ||
+        sqlite3_exec(db, "COMMIT;", NULL, NULL, NULL) != SQLITE_OK) {
+        return error_guardado(db, NULL, "confirmar la reserva");
+    }
+    return 1;
+}
+
+/* Retira una reserva adicional; la consola principal se cambia por otra opcion. */
+int datos_retirar_reserva(sqlite3 *db, int evento_id, int equipo_id)
+{
+    const char *sql = "DELETE FROM reservas WHERE evento_id=?1 AND equipo_id=?2 "
+                      "AND equipo_id<>(SELECT consola_id FROM eventos WHERE id=?1);";
+    sqlite3_stmt *sentencia = NULL;
+    int cambios;
+
+    if (sqlite3_exec(db, "BEGIN IMMEDIATE;", NULL, NULL, NULL) != SQLITE_OK) {
+        return error_guardado(db, NULL, "iniciar el retiro de reserva");
+    }
+    if (sqlite3_prepare_v2(db, sql, -1, &sentencia, NULL) != SQLITE_OK ||
+        sqlite3_bind_int(sentencia, 1, evento_id) != SQLITE_OK ||
+        sqlite3_bind_int(sentencia, 2, equipo_id) != SQLITE_OK ||
+        sqlite3_step(sentencia) != SQLITE_DONE) {
+        return error_guardado(db, sentencia, "retirar la reserva");
+    }
+    cambios = sqlite3_changes(db);
+    if (sqlite3_finalize(sentencia) != SQLITE_OK) {
+        return error_guardado(db, NULL, "terminar el retiro de reserva");
+    }
+    if (cambios != 1) {
+        puts("La reserva no existe o corresponde a la consola principal.");
+        cancelar_guardado(db, NULL);
+        return 0;
+    }
+    if (sqlite3_exec(db, "COMMIT;", NULL, NULL, NULL) != SQLITE_OK) {
+        return error_guardado(db, NULL, "confirmar el retiro de reserva");
+    }
+    return 1;
+}
+
+/* Lee las reservas y comprueba solapamientos aun si el equipo cambio despues. */
+int datos_cargar_reservas(sqlite3 *db, int evento_id, Reserva reservas[],
+                         int capacidad, int *cantidad)
+{
+    const char *sql =
+        "SELECT q.id,q.nombre,q.categoria,q.canales,q.estado,q.activo,"
+        "EXISTS(SELECT 1 FROM reservas otra JOIN eventos ocupado ON ocupado.id=otra.evento_id "
+        "WHERE otra.equipo_id=q.id AND ocupado.id<>actual.id AND ocupado.fecha=actual.fecha "
+        "AND ocupado.inicio_min<actual.fin_min AND ocupado.fin_min>actual.inicio_min) "
+        "FROM reservas r JOIN equipos q ON q.id=r.equipo_id "
+        "JOIN eventos actual ON actual.id=r.evento_id WHERE r.evento_id=?1 ORDER BY q.id;";
+    sqlite3_stmt *sentencia = NULL;
+    int leidos = 0;
+    int codigo;
+    *cantidad = 0;
+
+    if (capacidad < 1 || sqlite3_prepare_v2(db, sql, -1, &sentencia, NULL) != SQLITE_OK ||
+        sqlite3_bind_int(sentencia, 1, evento_id) != SQLITE_OK) {
+        goto error;
+    }
+    while ((codigo = sqlite3_step(sentencia)) == SQLITE_ROW) {
+        Equipo *q;
+        sqlite3_int64 id = sqlite3_column_int64(sentencia, 0);
+
+        if (leidos >= capacidad || id < 1 || id > INT_MAX) {
+            goto error;
+        }
+        q = &reservas[leidos].equipo;
+        if (!copiar_texto_consulta(sentencia, 1, q->nombre, sizeof q->nombre) ||
+            !copiar_texto_consulta(sentencia, 2, q->categoria, sizeof q->categoria) ||
+            !copiar_texto_consulta(sentencia, 4, q->estado, sizeof q->estado)) {
+            goto error;
+        }
+        q->id = (int)id;
+        q->canales = sqlite3_column_int(sentencia, 3);
+        q->activo = sqlite3_column_int(sentencia, 5);
+        reservas[leidos].cruce = sqlite3_column_int(sentencia, 6);
+        leidos++;
+    }
+    if (codigo != SQLITE_DONE) {
+        goto error;
+    }
+    codigo = sqlite3_finalize(sentencia);
+    if (codigo != SQLITE_OK) {
+        fprintf(stderr, "No se pudo terminar la consulta de reservas: %s\n", sqlite3_errmsg(db));
+        return 0;
+    }
+    *cantidad = leidos;
+    return 1;
+error:
+    fprintf(stderr, "No se pudieron cargar las reservas: %s\n", sqlite3_errmsg(db));
+    sqlite3_finalize(sentencia);
+    return 0;
+}
+
 /* Cierra la conexion recibida.
  * Retorno: 1 si se cerro correctamente; 0 si ocurre un error.
  */

@@ -8,6 +8,7 @@
 
 #include "montaje.h"
 #include "datos.h"
+#include "reportes.h"
 #include "entrada.h"
 
 #include <limits.h>
@@ -328,6 +329,48 @@ static void cambiar_consola(sqlite3 *db, int evento_id)
     }
 }
 
+/* Gestiona reservas adicionales de la presentacion actual. */
+static void menu_reservas(sqlite3 *db, int evento_id)
+{
+    long opcion;
+    int resultado;
+
+    do {
+        int id;
+        puts("\nRESERVAS DE EQUIPOS");
+        puts("1. Reservar equipo");
+        puts("2. Consultar reservas");
+        puts("3. Retirar reserva");
+        puts("0. Volver al montaje");
+        resultado = entrada_entero("Elige una opcion: ", 0, 3, &opcion);
+        if (resultado == -1) {
+            return;
+        }
+        if (resultado == 0) {
+            puts("Opcion no valida.");
+            continue;
+        }
+        if (opcion == 2 || opcion == 3) {
+            Reserva reservas[MAX_EQUIPOS];
+            int cantidad;
+            if (!datos_cargar_reservas(db, evento_id, reservas, MAX_EQUIPOS, &cantidad)) {
+                continue;
+            }
+            reporte_imprimir_reservas(stdout, reservas, cantidad);
+            if (opcion == 3 && pedir_numero("ID del equipo a retirar: ", INT_MAX, &id) &&
+                datos_retirar_reserva(db, evento_id, id)) {
+                puts("Reserva retirada.");
+            }
+        } else if (opcion == 1) {
+            consultar_equipos(db);
+            if (pedir_numero("ID del equipo a reservar: ", INT_MAX, &id) &&
+                datos_reservar_equipo(db, evento_id, id)) {
+                puts("Equipo reservado.");
+            }
+        }
+    } while (resultado == 0 || opcion != 0);
+}
+
 /* Carga las presentaciones, solicita una y ejecuta el submenu de fuentes.
  * Retorno: 1 al volver al menu principal; 0 si termina la entrada.
  */
@@ -382,8 +425,10 @@ int menu_montaje(sqlite3 *db)
         puts("5. Retirar canal");
         puts("6. Ver distribucion y faltantes");
         puts("7. Cambiar consola");
+        puts("8. Reservas de equipos");
+        puts("9. Reporte completo");
         puts("0. Volver al menu principal");
-        resultado = entrada_entero("Elige una opcion: ", 0, 7, &numero);
+        resultado = entrada_entero("Elige una opcion: ", 0, 9, &numero);
         if (resultado == -1) {
             puts("\nEntrada finalizada.");
             return 0;
@@ -414,6 +459,12 @@ int menu_montaje(sqlite3 *db)
             break;
         case 7:
             cambiar_consola(db, eventos[seleccion].id);
+            break;
+        case 8:
+            menu_reservas(db, eventos[seleccion].id);
+            break;
+        case 9:
+            mostrar_reporte(db, eventos[seleccion].id);
             break;
         case 0:
             puts("Volviendo al menu principal.");

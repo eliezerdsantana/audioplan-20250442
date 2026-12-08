@@ -25,6 +25,12 @@ typedef struct {
     int asignados;
 } Fuente;
 
+/* Describe cada equipo reservado y si su horario se cruza con otro evento. */
+typedef struct {
+    Equipo equipo;
+    int cruce;
+} Reserva;
+
 /* Reune la consola, las fuentes y su matriz de asignaciones.
  * Las filas siguen el orden del arreglo de fuentes; las columnas son canales.
  */
