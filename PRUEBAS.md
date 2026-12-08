@@ -31,4 +31,5 @@ Esta lista especifica las entradas y el resultado esperado. No presupone que tod
 
 - En Windows se comprobó la importación real HTTP (200), el error temporal simulado (503), el reintento con el mismo ID y revisión y la consulta del estado ENVIADO.
 - En el entorno de revisión Linux se comprobó el módulo HTTP con libcurl y SQLite, incluidos CSV inválido, conflicto de actualización, servidor ausente y persistencia.
-- Para MQTT se revisaron la compilación estricta, el análisis de los mensajes y la persistencia usando un cliente simulado de pruebas y SQLite. La prueba con un broker real y las bibliotecas oficiales en Windows debe realizarse antes de la entrega.
+- En Windows se comprobó la comunicación MQTT con un broker Mosquitto real, incluyendo recepción de avisos, publicación de montajes, actualización de estados y reconexión.
+- En Ubuntu se comprobó mediante GitHub Actions la compilación sin advertencias, el inicio del programa, la creación de la base de datos SQLite y el cierre correcto.
