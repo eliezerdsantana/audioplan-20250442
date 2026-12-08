@@ -67,6 +67,14 @@ int datos_abrir(sqlite3 **db)
         "PRIMARY KEY (evento_id, canal),"
         "FOREIGN KEY (evento_id, fuente_id) REFERENCES fuentes(evento_id, id)"
         ");"
+        "CREATE TABLE IF NOT EXISTS envios_http ("
+        "id INTEGER PRIMARY KEY, evento_id INTEGER NOT NULL REFERENCES eventos(id),"
+        "revision INTEGER NOT NULL, requeridos INTEGER NOT NULL, asignados INTEGER NOT NULL,"
+        "capacidad INTEGER NOT NULL, conflictos INTEGER NOT NULL, completo INTEGER NOT NULL,"
+        "confirmado INTEGER NOT NULL DEFAULT 0 CHECK(confirmado IN (0,1)),"
+        "reintento_en INTEGER NOT NULL DEFAULT 0,"
+        "creado TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(evento_id,revision)"
+        ");"
         "COMMIT;";
     char *error = NULL;
     int codigo;
@@ -1318,6 +1326,171 @@ error:
     fprintf(stderr, "No se pudieron cargar las reservas: %s\n", sqlite3_errmsg(db));
     sqlite3_finalize(sentencia);
     return 0;
+}
+
+/* Aplica todo el CSV o ninguno de sus cambios. El ID no cambia y se conserva activo. */
+int datos_importar_catalogo(sqlite3 *db, const Equipo equipos[], int cantidad)
+{
+    const char *consulta =
+        "SELECT (SELECT COUNT(*) FROM equipos),"
+        "(SELECT categoria FROM equipos WHERE id=?1),"
+        "(SELECT estado FROM equipos WHERE id=?1),"
+        "EXISTS(SELECT 1 FROM reservas WHERE equipo_id=?1),"
+        "COALESCE((SELECT MAX(a.canal) FROM asignaciones a JOIN eventos e ON e.id=a.evento_id "
+        "WHERE e.consola_id=?1),0);";
+    const char *sql =
+        "INSERT INTO equipos(id,nombre,categoria,canales,estado,activo) VALUES(?1,?2,?3,?4,?5,1) "
+        "ON CONFLICT(id) DO UPDATE SET nombre=excluded.nombre,categoria=excluded.categoria,"
+        "canales=excluded.canales,estado=excluded.estado;";
+    sqlite3_stmt *s = NULL;
+
+    if (cantidad < 1 || cantidad > MAX_EQUIPOS) {
+        puts("Cantidad del catalogo no valida.");
+        return 0;
+    }
+    if (sqlite3_exec(db, "BEGIN IMMEDIATE;", NULL, NULL, NULL) != SQLITE_OK) {
+        return error_guardado(db, NULL, "iniciar importacion");
+    }
+    for (int i = 0; i < cantidad; i++) {
+        const Equipo *e = &equipos[i];
+        int existe, reservado, total, ultimo;
+        char categoria[20] = {0}, estado[20] = {0};
+        if (sqlite3_prepare_v2(db, consulta, -1, &s, NULL) != SQLITE_OK ||
+            sqlite3_bind_int(s, 1, e->id) != SQLITE_OK || sqlite3_step(s) != SQLITE_ROW) {
+            return error_guardado(db, s, "consultar el catalogo para importar");
+        }
+        total = sqlite3_column_int(s, 0);
+        existe = sqlite3_column_type(s, 1) != SQLITE_NULL;
+        reservado = sqlite3_column_int(s, 3);
+        ultimo = sqlite3_column_int(s, 4);
+        if (existe && (!copiar_texto_consulta(s, 1, categoria, sizeof categoria) ||
+                       !copiar_texto_consulta(s, 2, estado, sizeof estado))) {
+            return error_guardado(db, s, "leer datos del equipo");
+        }
+        if (sqlite3_finalize(s) != SQLITE_OK) {
+            return error_guardado(db, NULL, "terminar comprobacion");
+        }
+        s = NULL;
+        if ((!existe && total >= MAX_EQUIPOS) || e->canales < ultimo ||
+            (reservado && (strcmp(categoria, e->categoria) != 0 ||
+             (strcmp(estado, e->estado) != 0 && strcmp(e->estado, "OPERATIVO") != 0)))) {
+            printf("Importacion cancelada: equipo %d requiere revision por limite o reservas.\n", e->id);
+            cancelar_guardado(db, NULL);
+            return 0;
+        }
+        if (sqlite3_prepare_v2(db, sql, -1, &s, NULL) != SQLITE_OK ||
+            sqlite3_bind_int(s, 1, e->id) != SQLITE_OK ||
+            sqlite3_bind_text(s, 2, e->nombre, -1, SQLITE_TRANSIENT) != SQLITE_OK ||
+            sqlite3_bind_text(s, 3, e->categoria, -1, SQLITE_TRANSIENT) != SQLITE_OK ||
+            sqlite3_bind_int(s, 4, e->canales) != SQLITE_OK ||
+            sqlite3_bind_text(s, 5, e->estado, -1, SQLITE_TRANSIENT) != SQLITE_OK ||
+            sqlite3_step(s) != SQLITE_DONE) {
+            return error_guardado(db, s, "importar equipo");
+        }
+        if (sqlite3_finalize(s) != SQLITE_OK) {
+            return error_guardado(db, NULL, "terminar importacion de equipo");
+        }
+        s = NULL;
+    }
+    if (sqlite3_exec(db, "COMMIT;", NULL, NULL, NULL) != SQLITE_OK) {
+        return error_guardado(db, NULL, "confirmar catalogo");
+    }
+    return 1;
+}
+
+/* Guarda un resumen inmutable antes de realizar la transferencia. */
+int datos_crear_envio(sqlite3 *db, const Reporte *r, int *id)
+{
+    const char *sql =
+        "INSERT INTO envios_http(evento_id,revision,requeridos,asignados,capacidad,conflictos,completo) "
+        "SELECT ?1,COALESCE(MAX(revision),0)+1,?2,?3,?4,?5,?6 FROM envios_http WHERE evento_id=?1;";
+    sqlite3_stmt *s = NULL;
+    sqlite3_int64 nuevo;
+    if (sqlite3_exec(db, "BEGIN IMMEDIATE;", NULL, NULL, NULL) != SQLITE_OK) {
+        return error_guardado(db, NULL, "iniciar registro de reporte");
+    }
+    if (sqlite3_prepare_v2(db, sql, -1, &s, NULL) != SQLITE_OK ||
+        sqlite3_bind_int(s, 1, r->montaje.evento.id) != SQLITE_OK ||
+        sqlite3_bind_int(s, 2, r->requeridos) != SQLITE_OK ||
+        sqlite3_bind_int(s, 3, r->asignados) != SQLITE_OK ||
+        sqlite3_bind_int(s, 4, r->montaje.consola.canales) != SQLITE_OK ||
+        sqlite3_bind_int(s, 5, r->conflictos) != SQLITE_OK ||
+        sqlite3_bind_int(s, 6, r->completo) != SQLITE_OK ||
+        sqlite3_step(s) != SQLITE_DONE) {
+        return error_guardado(db, s, "registrar reporte HTTP");
+    }
+    nuevo = sqlite3_last_insert_rowid(db);
+    if (sqlite3_finalize(s) != SQLITE_OK || nuevo < 1 || nuevo > INT_MAX) {
+        return error_guardado(db, NULL, "terminar registro de reporte");
+    }
+    if (sqlite3_exec(db, "COMMIT;", NULL, NULL, NULL) != SQLITE_OK) {
+        return error_guardado(db, NULL, "confirmar registro de reporte");
+    }
+    *id = (int)nuevo;
+    return 1;
+}
+
+int datos_cargar_envio(sqlite3 *db, int id, EnvioHTTP *e)
+{
+    sqlite3_stmt *s = NULL;
+    const char *sql = "SELECT id,evento_id,revision,requeridos,asignados,capacidad,"
+                      "conflictos,completo,confirmado,reintento_en FROM envios_http WHERE id=?1;";
+    if (sqlite3_prepare_v2(db, sql, -1, &s, NULL) != SQLITE_OK ||
+        sqlite3_bind_int(s, 1, id) != SQLITE_OK || sqlite3_step(s) != SQLITE_ROW) {
+        puts("No se pudo encontrar el reporte solicitado.");
+        sqlite3_finalize(s);
+        return 0;
+    }
+    e->id = sqlite3_column_int(s, 0);
+    e->evento_id = sqlite3_column_int(s, 1);
+    e->revision = sqlite3_column_int(s, 2);
+    e->requeridos = sqlite3_column_int(s, 3);
+    e->asignados = sqlite3_column_int(s, 4);
+    e->capacidad = sqlite3_column_int(s, 5);
+    e->conflictos = sqlite3_column_int(s, 6);
+    e->completo = sqlite3_column_int(s, 7);
+    e->confirmado = sqlite3_column_int(s, 8);
+    e->reintento_en = sqlite3_column_int64(s, 9);
+    return sqlite3_finalize(s) == SQLITE_OK;
+}
+
+int datos_actualizar_envio(sqlite3 *db, int id, int confirmado, sqlite3_int64 reintento)
+{
+    const char *sql = "UPDATE envios_http SET confirmado=?1,reintento_en=?2 WHERE id=?3 AND confirmado=0;";
+    sqlite3_stmt *s = NULL;
+    int ok;
+    if (sqlite3_prepare_v2(db, sql, -1, &s, NULL) != SQLITE_OK ||
+        sqlite3_bind_int(s, 1, confirmado) != SQLITE_OK ||
+        sqlite3_bind_int64(s, 2, reintento) != SQLITE_OK ||
+        sqlite3_bind_int(s, 3, id) != SQLITE_OK || sqlite3_step(s) != SQLITE_DONE) {
+        fprintf(stderr, "No se pudo actualizar el reporte HTTP: %s\n", sqlite3_errmsg(db));
+        sqlite3_finalize(s);
+        return 0;
+    }
+    ok = sqlite3_changes(db) == 1;
+    return sqlite3_finalize(s) == SQLITE_OK && ok;
+}
+
+void datos_listar_envios(sqlite3 *db)
+{
+    sqlite3_stmt *s = NULL;
+    int codigo;
+    const char *sql = "SELECT id,evento_id,revision,confirmado,creado FROM envios_http ORDER BY id;";
+    if (sqlite3_prepare_v2(db, sql, -1, &s, NULL) != SQLITE_OK) {
+        fprintf(stderr, "No se pudo consultar el historial: %s\n", sqlite3_errmsg(db));
+        return;
+    }
+    puts("\nHISTORIAL HTTP");
+    while ((codigo = sqlite3_step(s)) == SQLITE_ROW) {
+        printf("Reporte %d | Evento %d | Revision %d | %s | %s UTC\n",
+               sqlite3_column_int(s, 0), sqlite3_column_int(s, 1), sqlite3_column_int(s, 2),
+               sqlite3_column_int(s, 3) ? "ENVIADO" : "PENDIENTE",
+               (const char *)sqlite3_column_text(s, 4));
+    }
+    if (codigo != SQLITE_DONE) {
+        fprintf(stderr, "Error al leer historial: %s\n", sqlite3_errmsg(db));
+    }
+    sqlite3_finalize(s);
 }
 
 /* Cierra la conexion recibida.

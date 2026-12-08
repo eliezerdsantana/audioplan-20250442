@@ -13,6 +13,7 @@
 #include "equipos.h"
 #include "eventos.h"
 #include "montaje.h"
+#include "reportes.h"
 
 /* Abre audioplan.db y prepara las tablas del catalogo y del montaje.
  * Entrada: direccion del puntero donde se guardara la conexion.
@@ -102,6 +103,19 @@ int datos_retirar_reserva(sqlite3 *db, int evento_id, int equipo_id);
 /* Consulta los equipos reservados, su estado y posibles cruces, ordenados por ID. */
 int datos_cargar_reservas(sqlite3 *db, int evento_id, Reserva reservas[],
                          int capacidad, int *cantidad);
+
+/* Una revision HTTP se conserva independientemente de cambios al montaje. */
+typedef struct {
+    int id, evento_id, revision;
+    int requeridos, asignados, capacidad, conflictos, completo, confirmado;
+    sqlite3_int64 reintento_en;
+} EnvioHTTP;
+
+int datos_importar_catalogo(sqlite3 *db, const Equipo equipos[], int cantidad);
+int datos_crear_envio(sqlite3 *db, const Reporte *reporte, int *id);
+int datos_cargar_envio(sqlite3 *db, int id, EnvioHTTP *envio);
+int datos_actualizar_envio(sqlite3 *db, int id, int confirmado, sqlite3_int64 reintento);
+void datos_listar_envios(sqlite3 *db);
 
 /* Cierra la conexion recibida.
  * Retorno: 1 si se cerro correctamente; 0 si ocurre un error.
