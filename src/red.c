@@ -3,6 +3,7 @@
  * Eliezer Daniels Santana | 2025-0442
  */
 #include "red.h"
+#include "mqtt.h"
 #include "datos.h"
 #include "entrada.h"
 #include <curl/curl.h>
@@ -292,8 +293,10 @@ void menu_red(sqlite3 *db)
         puts("2. Enviar nuevo reporte HTTP POST");
         puts("3. Reintentar reporte pendiente");
         puts("4. Consultar historial HTTP");
+        puts("5. Publicar estado del montaje por MQTT");
+        puts("6. Consultar avisos MQTT recibidos");
         puts("0. Volver");
-        leido = entrada_entero("Elige una opcion: ",0,4,&opcion);
+        leido = entrada_entero("Elige una opcion: ",0,6,&opcion);
         if (leido == -1) return;
         if (leido == 0) { puts("Opcion no valida."); continue; }
         switch (opcion) {
@@ -306,6 +309,8 @@ void menu_red(sqlite3 *db)
             break;
         }
         case 4: datos_listar_envios(db); break;
+        case 5: mqtt_publicar_montaje(db); break;
+        case 6: datos_listar_avisos(db); break;
         }
     } while (leido == 0 || opcion != 0);
 }

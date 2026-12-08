@@ -75,6 +75,11 @@ int datos_abrir(sqlite3 **db)
         "reintento_en INTEGER NOT NULL DEFAULT 0,"
         "creado TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(evento_id,revision)"
         ");"
+        "CREATE TABLE IF NOT EXISTS avisos_mqtt ("
+        "id INTEGER PRIMARY KEY, equipo_id INTEGER NOT NULL REFERENCES equipos(id),"
+        "anterior TEXT NOT NULL, estado TEXT NOT NULL,"
+        "recibido TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP"
+        ");"
         "COMMIT;";
     char *error = NULL;
     int codigo;
@@ -1504,4 +1509,77 @@ int datos_cerrar(sqlite3 *db)
         return 0;
     }
     return 1;
+}
+
+/* Un aviso repetido no crea otra fila. El estado y el historial se confirman
+ * juntos, para no registrar un cambio que no haya ocurrido. */
+int datos_registrar_aviso(sqlite3 *db, int id, const char *estado)
+{
+    sqlite3_stmt *s = NULL;
+    Equipo equipo;
+
+    if (id <= 0 || estado == NULL ||
+        (strcmp(estado,"OPERATIVO") != 0 && strcmp(estado,"REVISION") != 0 &&
+         strcmp(estado,"FUERA_SERVICIO") != 0)) {
+        puts("Aviso MQTT no valido.");
+        return 0;
+    }
+    if (sqlite3_exec(db,"BEGIN IMMEDIATE;",NULL,NULL,NULL) != SQLITE_OK)
+        return error_guardado(db,NULL,"iniciar el aviso MQTT");
+    if (!datos_buscar_equipo(db,id,&equipo)) {
+        cancelar_guardado(db,NULL);
+        return 0;
+    }
+    if (strcmp(equipo.estado,estado) == 0) {
+        cancelar_guardado(db,NULL);
+        return 2;
+    }
+
+    if (sqlite3_prepare_v2(db,"UPDATE equipos SET estado=?1 WHERE id=?2;",
+                          -1,&s,NULL) != SQLITE_OK ||
+        sqlite3_bind_text(s,1,estado,-1,SQLITE_TRANSIENT) != SQLITE_OK ||
+        sqlite3_bind_int(s,2,id) != SQLITE_OK ||
+        sqlite3_step(s) != SQLITE_DONE || sqlite3_changes(db) != 1)
+        return error_guardado(db,s,"actualizar el equipo por MQTT");
+    sqlite3_finalize(s);
+    s = NULL;
+    if (sqlite3_prepare_v2(db,
+            "INSERT INTO avisos_mqtt(equipo_id,anterior,estado) VALUES(?1,?2,?3);",
+            -1,&s,NULL) != SQLITE_OK ||
+        sqlite3_bind_int(s,1,id) != SQLITE_OK ||
+        sqlite3_bind_text(s,2,equipo.estado,-1,SQLITE_TRANSIENT) != SQLITE_OK ||
+        sqlite3_bind_text(s,3,estado,-1,SQLITE_TRANSIENT) != SQLITE_OK ||
+        sqlite3_step(s) != SQLITE_DONE)
+        return error_guardado(db,s,"registrar el aviso MQTT");
+    sqlite3_finalize(s);
+    if (sqlite3_exec(db,"COMMIT;",NULL,NULL,NULL) != SQLITE_OK)
+        return error_guardado(db,NULL,"confirmar el aviso MQTT");
+    return 1;
+}
+
+void datos_listar_avisos(sqlite3 *db)
+{
+    sqlite3_stmt *s = NULL;
+    int codigo;
+    puts("\nHISTORIAL DE AVISOS MQTT");
+    if (sqlite3_prepare_v2(db,
+            "SELECT id,equipo_id,anterior,estado,recibido FROM avisos_mqtt ORDER BY id;",
+            -1,&s,NULL) != SQLITE_OK) {
+        fprintf(stderr,"No se pudo consultar avisos: %s\n",sqlite3_errmsg(db));
+        return;
+    }
+    int cantidad = 0;
+    while ((codigo = sqlite3_step(s)) == SQLITE_ROW) {
+        printf("Aviso %d | Equipo %d | %s -> %s | %s UTC\n",
+            sqlite3_column_int(s,0),sqlite3_column_int(s,1),
+            (const char *)sqlite3_column_text(s,2),
+            (const char *)sqlite3_column_text(s,3),
+            (const char *)sqlite3_column_text(s,4));
+        cantidad++;
+    }
+    if (codigo != SQLITE_DONE)
+        fprintf(stderr,"Error al consultar avisos: %s\n",sqlite3_errmsg(db));
+    else if (!cantidad)
+        puts("No hay avisos registrados.");
+    sqlite3_finalize(s);
 }

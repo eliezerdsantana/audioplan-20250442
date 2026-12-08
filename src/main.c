@@ -8,11 +8,13 @@
 
 #include <ctype.h>
 #include <stdio.h>
+#include <string.h>
 #include "datos.h"
 #include "equipos.h"
 #include "eventos.h"
 #include "montaje.h"
 #include "red.h"
+#include "mqtt.h"
 
 #define FIN_ENTRADA (-1)
 #define OPCION_INVALIDA (-2)
@@ -146,16 +148,25 @@ static int menu_presentaciones(sqlite3 *db)
     return 1;
 }
 
-/* Prepara la base, ejecuta el menu principal y cierra la conexion.
- * No recibe argumentos. Devuelve 0 al terminar correctamente o 1 si falla la base.
+/* Abre la base y ejecuta el menu o la escucha MQTT segun los argumentos.
+ * Devuelve 0 al terminar correctamente o 1 si ocurre un error.
  */
-int main(void)
+int main(int argc, char *argv[])
 {
     sqlite3 *db = NULL;
     int opcion;
 
+    if (argc > 2 || (argc == 2 && strcmp(argv[1], "--escuchar") != 0)) {
+        puts("Uso: audioplan [--escuchar]");
+        return 1;
+    }
     if (!datos_abrir(&db)) {
         return 1;
+    }
+
+    if (argc == 2) {
+        int resultado = mqtt_escuchar(db);
+        return datos_cerrar(db) && resultado ? 0 : 1;
     }
 
     do {

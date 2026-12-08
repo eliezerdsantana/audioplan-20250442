@@ -116,6 +116,11 @@ int datos_crear_envio(sqlite3 *db, const Reporte *reporte, int *id);
 int datos_cargar_envio(sqlite3 *db, int id, EnvioHTTP *envio);
 int datos_actualizar_envio(sqlite3 *db, int id, int confirmado, sqlite3_int64 reintento);
 void datos_listar_envios(sqlite3 *db);
+/* Registra el cambio y su aviso de manera atomica.
+ * Retorno: 1 cambio guardado; 2 estado repetido; 0 rechazo o error. */
+int datos_registrar_aviso(sqlite3 *db, int equipo_id, const char *estado);
+void datos_listar_avisos(sqlite3 *db);
+
 
 /* Cierra la conexion recibida.
  * Retorno: 1 si se cerro correctamente; 0 si ocurre un error.
